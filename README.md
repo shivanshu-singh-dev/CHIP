@@ -2,17 +2,22 @@
 
 CHIP is a child health infrastructure platform prototype being built to integrate with India's **Ayushman Bharat Digital Mission (ABDM)** HIE-CM v3 sandbox across Milestones M1–M4.
 
-> **Status:** Foundation scaffolded (Express backend, Swagger/OpenAPI shell, PostgreSQL SQL migrations, and React UI console). Live native Windows PostgreSQL provisioning and ABDM HIE-CM v3 sandbox integrations remain pending. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
+> **Status:** Phase 2 backend ABDM gateway & security foundation implemented (Express backend, Swagger/OpenAPI shell, PostgreSQL SQL migrations, ABDM gateway session/certificate/RSA encryption layer, and React UI console). Live native Windows PostgreSQL provisioning and live ABDM sandbox tests remain pending. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
 
 ---
 
 ## Current Implemented Capabilities
 
-- **Backend Foundation (`backend/`):**
-  - Express HTTP server (`GET /api/health`, `GET /api/health/db`, `GET /api/m1/capabilities`)
+- **Backend Foundation & ABDM Security Layer (`backend/`):**
+  - Express HTTP server (`GET /api/health`, `GET /api/health/db`, `GET /api/m1/capabilities`, `GET /api/abdm/foundation/status`)
   - OpenAPI 3.0.3 / Swagger UI (`/api-docs` and `/api-docs.json`)
   - Environment configuration parser & secret-redacting structured logger
   - PostgreSQL `pg.Pool` connectivity checks and transactional SQL migration runner (`001_m1_foundation.sql` defining `guardians`, `children`, `guardian_child_links`, `consent_records`, and `abdm_transactions`)
+  - ABDM Gateway & Security services (`backend/src/services/abdm/`):
+    - Gateway session manager (`POST /api/hiecm/gateway/v3/sessions` with `client_credentials` token caching & concurrency deduplication)
+    - M1 public certificate retrieval & TTL caching (`GET /abha/api/v3/profile/public/certificate`)
+    - In-process RSA encryption helper (`RSA/ECB/OAEPWithSHA-1AndMGF1Padding` dynamic algorithm resolution, PEM key wrapping, ABHA dash preservation)
+    - Shared ABDM HTTP client (`REQUEST-ID` UUID, UTC `TIMESTAMP`, empty/non-JSON response handling, error-code normalization, sanitized transaction logging)
 - **Frontend Foundation (`frontend/`):**
   - React + Vite foundation console polling CHIP backend health, PostgreSQL status, and M1 guardrails (`guardian_fallback` identity strategy, disabled Child ABHA notice, unconfirmed consent status)
 - **Documentation & Governance:**
@@ -21,7 +26,7 @@ CHIP is a child health infrastructure platform prototype being built to integrat
   - Environment placeholder template: [`.env.example`](./.env.example)
 
 **Pending implementation (not yet built):**
-- **M1:** ABDM gateway session/token handling, certificate/RSA encryption, Aadhaar OTP enrolment, Aadhaar/Mobile OTP login, profile retrieval, and guardian-child association routes
+- **M1:** Aadhaar OTP enrolment, Aadhaar/Mobile OTP login, profile retrieval, guardian-child association routes, and M1 UI workflows
 - **M2–M4 (Future Scope):** HIP, HIU, and HPR/HFR milestones (pending separate scoping)
 
 ---
@@ -124,7 +129,7 @@ npm run build   # Builds frontend production bundle
 
 ## Current Limitations and Pending Integrations
 
-- Native Windows PostgreSQL installation requires Administrator (UAC) approval and has not yet been executed on this workstation; live DB migration/connection tests remain pending local PostgreSQL setup.
+- Native Windows PostgreSQL installation is pending completion/DB provisioning on this workstation; live DB migration/connection tests remain pending local PostgreSQL setup.
 - ABDM Sandbox credentials (`clientId`, `clientSecret`, `X-CM-ID`), integrator classification (private vs. government for consent wording), and NHA Child ABHA eligibility (`BENEFIT_NAME`) remain pending from WombTo18.
 - Dedicated Child ABHA endpoints remain disabled until NHA approval and sandbox support are confirmed; CHIP uses a Parent/Guardian ABHA fallback linked to distinct internal child records.
-- M1 ABDM API integrations (gateway sessions, encryption, enrolment, login, profile retrieval) and M2–M4 milestones have not been implemented or sandbox-tested yet.
+- Live ABDM sandbox verification of gateway session & public certificate endpoints is pending WombTo18 credentials; M1 enrolment/login/profile endpoints and M2–M4 milestones have not been implemented yet.

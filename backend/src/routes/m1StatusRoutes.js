@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-export function createM1StatusRouter({ config }) {
+export function createM1StatusRouter({ config, abdmFoundation }) {
   const router = Router();
 
   router.get('/m1/capabilities', (_req, res) => {
@@ -19,7 +19,8 @@ export function createM1StatusRouter({ config }) {
       sandboxCredentialsConfigured: config.abdm.credentialsConfigured,
       databaseConfigured: config.databaseConfigured,
       operations: {
-        gatewaySession: 'not_implemented',
+        gatewaySession: 'implemented_pending_sandbox_test',
+        publicCertificateAndEncryption: 'implemented_pending_sandbox_test',
         aadhaarOtpEnrolment: 'not_implemented',
         aadhaarOtpLogin: 'not_implemented',
         mobileOtpLogin: 'not_implemented',
@@ -30,6 +31,10 @@ export function createM1StatusRouter({ config }) {
           : 'disabled_pending_nha_approval'
       }
     });
+  });
+
+  router.get('/abdm/foundation/status', (_req, res) => {
+    res.status(200).json(abdmFoundation.getFoundationStatus());
   });
 
   return router;

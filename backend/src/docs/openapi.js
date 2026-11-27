@@ -7,9 +7,9 @@ export function buildOpenApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'CHIP — Child Health Infrastructure Platform API',
-      version: '0.1.0',
+      version: '0.2.0',
       description:
-        'ABDM HIE-CM v3 sandbox prototype API. Current build provides Phase 1 health, PostgreSQL status, and M1 capability discovery endpoints.'
+        'ABDM HIE-CM v3 sandbox prototype API. Provides health, PostgreSQL readiness, M1 capability discovery, and sanitized ABDM gateway/certificate foundation status.'
     },
     servers: [
       {
@@ -108,6 +108,32 @@ export function buildOpenApiSpec() {
                       childAbhaEnabled: { type: 'boolean' },
                       sandboxCredentialsConfigured: { type: 'boolean' },
                       databaseConfigured: { type: 'boolean' }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      '/api/abdm/foundation/status': {
+        get: {
+          tags: ['M1 Capabilities'],
+          summary: 'Sanitized ABDM gateway session and certificate cache status',
+          responses: {
+            200: {
+              description: 'Non-secret ABDM foundation status (never exposes tokens or client secrets)',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      environment: { type: 'string', example: 'sandbox' },
+                      gatewayBaseUrl: { type: 'string', example: 'https://dev.abdm.gov.in' },
+                      abhaBaseUrl: { type: 'string', example: 'https://abhasbx.abdm.gov.in' },
+                      cmId: { type: 'string', example: 'sbx' },
+                      gatewaySession: { type: 'object' },
+                      certificate: { type: 'object' }
                     }
                   }
                 }

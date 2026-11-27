@@ -9,7 +9,7 @@
     "migrate": "node src/db/migrate.js",
     "db:check": "node src/db/check.js",
     "test": "node --test tests/*.test.js",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/db/migrate.js && node --check src/db/check.js"
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/db/migrate.js && node --check src/db/check.js && node --check src/services/abdm/index.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

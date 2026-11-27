@@ -7,17 +7,22 @@ import { createLogger } from './utils/logger.js';
 import { buildOpenApiSpec } from './docs/openapi.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createM1StatusRouter } from './routes/m1StatusRoutes.js';
+import { createAbdmFoundation } from './services/abdm/index.js';
 
 /**
- * Constructs the CHIP Express application with injectable config, DB pool, and logger.
+ * Constructs the CHIP Express application with injectable config, DB pool, logger, and ABDM foundation.
  */
 export function createApp({
   config = buildConfig(),
   dbPool = null,
-  logger = createLogger()
+  logger = createLogger(),
+  abdmFoundation = null,
+  fetchImpl = globalThis.fetch
 } = {}) {
   const app = express();
   const openApiSpec = buildOpenApiSpec();
+  const foundation =
+    abdmFoundation || createAbdmFoundation({ config, dbPool, logger, fetchImpl });
 
   app.use(helmet());
   app.use(
@@ -34,7 +39,7 @@ export function createApp({
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
   app.use('/api', createHealthRouter({ config, dbPool }));
-  app.use('/api', createM1StatusRouter({ config }));
+  app.use('/api', createM1StatusRouter({ config, abdmFoundation: foundation }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });
