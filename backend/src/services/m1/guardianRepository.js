@@ -169,9 +169,183 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
     );
   }
 
+  async function getGuardianWithChildren(guardianId) {
+    if (!dbPool) {
+      return null;
+    }
+
+    const guardianRes = await dbPool.query(
+      `SELECT id, abha_number, preferred_abha_address, full_name, gender,
+              date_of_birth, dob_raw, mobile_masked, kyc_verified,
+              verification_status, abha_status, profile_synced_at, created_at
+       FROM guardians
+       WHERE id = $1`,
+      [guardianId]
+    );
+    if (guardianRes.rows.length === 0) {
+      return null;
+    }
+
+    const childrenRes = await dbPool.query(
+      `SELECT c.id, c.chip_patient_code, c.full_name, c.date_of_birth, c.gender,
+              c.child_abha_number, gcl.relationship, gcl.is_primary, gcl.created_at AS linked_at
+       FROM guardian_child_links gcl
+       JOIN children c ON c.id = gcl.child_id
+       WHERE gcl.guardian_id = $1
+       ORDER BY c.created_at DESC`,
+      [guardianId]
+    );
+
+    const g = guardianRes.rows[0];
+    return {
+      guardian: {
+        id: g.id,
+        abhaNumber: g.abha_number,
+        preferredAbhaAddress: g.preferred_abha_address,
+        fullName: g.full_name,
+        gender: g.gender,
+        dateOfBirth: g.date_of_birth,
+        dobRaw: g.dob_raw,
+        mobileMasked: g.mobile_masked,
+        kycVerified: g.kyc_verified,
+        verificationStatus: g.verification_status,
+        abhaStatus: g.abha_status,
+        profileSyncedAt: g.profile_synced_at
+      },
+      children: childrenRes.rows.map((c) => ({
+        id: c.id,
+        chipPatientCode: c.chip_patient_code,
+        fullName: c.full_name,
+        dateOfBirth: c.date_of_birth,
+        gender: c.gender,
+        childAbhaNumber: c.child_abha_number,
+        relationship: c.relationship,
+        isPrimary: c.is_primary,
+        linkedAt: c.linked_at
+      }))
+    };
+  }
+
+  async function registerOrLinkChildToGuardian({
+    guardianId,
+    chipPatientCode = null,
+    fullName,
+    dateOfBirth,
+    gender,
+    relationship = 'parent_guardian'
+  }) {
+    if (!dbPool) {
+      const generatedCode =
+        chipPatientCode || `CHIP-CH-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+      return {
+        guardianId,
+        child: {
+          id: crypto.randomUUID(),
+          chipPatientCode: generatedCode,
+          fullName,
+          dateOfBirth,
+          gender,
+          childAbhaNumber: null,
+          relationship
+        },
+        created: true,
+        persisted: false
+      };
+    }
+
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const guardianCheck = await client.query('SELECT id FROM guardians WHERE id = $1', [
+        guardianId
+      ]);
+      if (guardianCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { guardianNotFound: true };
+      }
+
+      let childRow = null;
+      let created = false;
+
+      if (chipPatientCode) {
+        const byCode = await client.query(
+          `SELECT id, chip_patient_code, full_name, date_of_birth, gender, child_abha_number
+           FROM children
+           WHERE chip_patient_code = $1`,
+          [chipPatientCode]
+        );
+        if (byCode.rows.length > 0) {
+          childRow = byCode.rows[0];
+        }
+      } else {
+        const existingLinked = await client.query(
+          `SELECT c.id, c.chip_patient_code, c.full_name, c.date_of_birth, c.gender, c.child_abha_number
+           FROM guardian_child_links gcl
+           JOIN children c ON c.id = gcl.child_id
+           WHERE gcl.guardian_id = $1
+             AND LOWER(c.full_name) = LOWER($2)
+             AND c.date_of_birth = $3::date
+             AND c.gender = $4
+           LIMIT 1`,
+          [guardianId, fullName, dateOfBirth, gender]
+        );
+        if (existingLinked.rows.length > 0) {
+          childRow = existingLinked.rows[0];
+        }
+      }
+
+      if (!childRow) {
+        const newChildId = crypto.randomUUID();
+        const code =
+          chipPatientCode || `CHIP-CH-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+        const inserted = await client.query(
+          `INSERT INTO children (id, chip_patient_code, full_name, date_of_birth, gender, child_abha_number)
+           VALUES ($1, $2, $3, $4::date, $5, NULL)
+           RETURNING id, chip_patient_code, full_name, date_of_birth, gender, child_abha_number`,
+          [newChildId, code, fullName, dateOfBirth, gender]
+        );
+        childRow = inserted.rows[0];
+        created = true;
+      }
+
+      const linkId = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO guardian_child_links (id, guardian_id, child_id, relationship, is_primary)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (guardian_id, child_id) DO NOTHING`,
+        [linkId, guardianId, childRow.id, relationship]
+      );
+
+      await client.query('COMMIT');
+      return {
+        guardianId,
+        child: {
+          id: childRow.id,
+          chipPatientCode: childRow.chip_patient_code,
+          fullName: childRow.full_name,
+          dateOfBirth: childRow.date_of_birth,
+          gender: childRow.gender,
+          childAbhaNumber: childRow.child_abha_number,
+          relationship
+        },
+        created,
+        persisted: true
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      logger?.error('Failed to register or link child to guardian', { code: err?.code });
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   return {
     insertConsentRecord,
     upsertGuardianFromAbhaProfile,
-    updateGuardianPreferredAddress
+    updateGuardianPreferredAddress,
+    getGuardianWithChildren,
+    registerOrLinkChildToGuardian
   };
 }

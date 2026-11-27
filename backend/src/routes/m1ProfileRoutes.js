@@ -1,0 +1,53 @@
+import { Router } from 'express';
+import { AbdmApiError } from '../services/abdm/errorNormalizer.js';
+
+function handleRouteError(res, err, next) {
+  if (err instanceof AbdmApiError) {
+    return res.status(err.httpStatus || 500).json(err.toSafeJson());
+  }
+  return next(err);
+}
+
+/**
+ * Express router exposing Phase 5 ABHA profile sync and Guardian-Child association endpoints.
+ */
+export function createM1ProfileRouter({ profileService }) {
+  const router = Router();
+
+  router.get('/m1/profile/abha', async (req, res, next) => {
+    try {
+      const result = await profileService.fetchAndSyncAbhaProfile({
+        authSessionId: req.query.authSessionId || null,
+        enrolmentId: req.query.enrolmentId || null
+      });
+      return res.status(200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.get('/m1/guardians/:guardianId', async (req, res, next) => {
+    try {
+      const result = await profileService.getGuardianSummary({
+        guardianId: req.params.guardianId
+      });
+      return res.status(200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.post('/m1/guardians/:guardianId/children', async (req, res, next) => {
+    try {
+      const result = await profileService.registerChildForGuardian({
+        guardianId: req.params.guardianId,
+        ...(req.body || {})
+      });
+      return res.status(result.created ? 201 : 200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  return router;
+}

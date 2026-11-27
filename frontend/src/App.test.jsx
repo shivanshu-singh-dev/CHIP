@@ -1,5 +1,5 @@
 import { describe, expect, test, afterEach } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import App from './App.jsx';
 
@@ -7,9 +7,9 @@ afterEach(() => {
   cleanup();
 });
 
-describe('CHIP Phase 1 Foundation Console', () => {
-  test('renders connected backend, PostgreSQL status, and M1 guardrails', async () => {
-    const mockFetcher = async () => ({
+function createMockApi(overrides = {}) {
+  return {
+    loadFoundationStatus: async () => ({
       health: { ok: true, status: 200, body: { status: 'ok' } },
       db: { ok: true, status: 200, body: { status: 'connected', database: 'chip' } },
       capabilities: {
@@ -23,9 +23,37 @@ describe('CHIP Phase 1 Foundation Console', () => {
           sandboxCredentialsConfigured: false
         }
       }
-    });
+    }),
+    getEnrolmentConsent: async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        consentCode: 'abha-enrollment',
+        consentVersion: '1.4',
+        facilityConsentFinalized: false,
+        pendingNotice: 'WombTo18 classification unconfirmed.',
+        termsAndConditions: 'Sample verbatim terms'
+      }
+    }),
+    requestEnrolAadhaarOtp: async () => ({ ok: true, status: 200, body: {} }),
+    resendEnrolAadhaarOtp: async () => ({ ok: true, status: 200, body: {} }),
+    verifyEnrolAadhaarOtp: async () => ({ ok: true, status: 200, body: {} }),
+    getAbhaAddressSuggestions: async () => ({ ok: true, status: 200, body: { abhaAddressList: [] } }),
+    claimPreferredAbhaAddress: async () => ({ ok: true, status: 200, body: {} }),
+    requestLoginOtp: async () => ({ ok: true, status: 200, body: {} }),
+    verifyLoginOtp: async () => ({ ok: true, status: 200, body: {} }),
+    selectMobileLoginAccount: async () => ({ ok: true, status: 200, body: {} }),
+    resendLoginOtp: async () => ({ ok: true, status: 200, body: {} }),
+    syncAbhaProfile: async () => ({ ok: true, status: 200, body: {} }),
+    getGuardianSummary: async () => ({ ok: true, status: 200, body: { guardian: null, children: [] } }),
+    registerChildForGuardian: async () => ({ ok: true, status: 201, body: {} }),
+    ...overrides
+  };
+}
 
-    render(<App fetcher={mockFetcher} />);
+describe('CHIP M1 Console', () => {
+  test('renders connected backend, PostgreSQL status, and M1 guardrails', async () => {
+    render(<App api={createMockApi()} />);
 
     await waitFor(() => {
       expect(screen.getByText('Healthy')).toBeInTheDocument();
@@ -34,6 +62,25 @@ describe('CHIP Phase 1 Foundation Console', () => {
     expect(screen.getByText('guardian_fallback')).toBeInTheDocument();
     expect(screen.getByText('Disabled (Pending NHA Approval)')).toBeInTheDocument();
     expect(screen.getByText('Pending WombTo18')).toBeInTheDocument();
+  });
+
+  test('enforces consent before Aadhaar OTP in EnrolPanel and switches to Login & Profile tabs', async () => {
+    render(<App api={createMockApi()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Sample verbatim terms')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send Aadhaar OTP' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Please agree to the ABHA enrolment consent terms before proceeding.'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '2. Login Guardian (Aadhaar / Mobile)' }));
+    expect(screen.getByText('Parent / Guardian ABHA Login')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '3. Profile & Child Association' }));
+    expect(screen.getByText(/Guardian ABHA is used strictly as the verified/)).toBeInTheDocument();
   });
 
   test('renders clear failure alert when backend is unreachable', async () => {

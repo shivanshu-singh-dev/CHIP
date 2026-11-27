@@ -7,9 +7,9 @@ export function buildOpenApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'CHIP — Child Health Infrastructure Platform API',
-      version: '0.3.0',
+      version: '0.5.0',
       description:
-        'ABDM HIE-CM v3 sandbox prototype API. Provides health, PostgreSQL readiness, M1 capability discovery, ABDM gateway/certificate foundation status, and Parent/Guardian Aadhaar OTP enrolment endpoints.'
+        'ABDM HIE-CM v3 sandbox prototype API (Milestone 1). Provides health, PostgreSQL readiness, M1 capability discovery, ABDM gateway/certificate foundation status, Parent/Guardian Aadhaar OTP enrolment, Aadhaar/Mobile OTP authentication, ABHA profile sync, and Guardian-to-Child internal association.'
     },
     servers: [
       {
@@ -20,7 +20,9 @@ export function buildOpenApiSpec() {
     tags: [
       { name: 'Health', description: 'Service and PostgreSQL readiness endpoints' },
       { name: 'M1 Capabilities', description: 'M1 identity configuration and sandbox readiness status' },
-      { name: 'M1 Enrolment', description: 'Parent/Guardian Aadhaar OTP ABHA enrolment workflows' }
+      { name: 'M1 Enrolment', description: 'Parent/Guardian Aadhaar OTP ABHA enrolment workflows' },
+      { name: 'M1 Authentication', description: 'Aadhaar OTP and Mobile OTP ABHA login and token refresh' },
+      { name: 'M1 Profile & Child Link', description: 'ABHA profile sync and Guardian-to-Child internal linkage' }
     ],
     paths: {
       '/api/health': {
@@ -214,6 +216,86 @@ export function buildOpenApiSpec() {
           tags: ['M1 Enrolment'],
           summary: 'Dedicated Child ABHA endpoint (disabled pending NHA Government-integrator approval)',
           responses: { 403: { description: 'Disabled pending WombTo18/NHA eligibility confirmation' } }
+        }
+      },
+      '/api/m1/auth/aadhaar/otp': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Initiate Aadhaar OTP login',
+          responses: { 200: { description: 'OTP sent; returns authSessionId and abdmTxnId' } }
+        }
+      },
+      '/api/m1/auth/aadhaar/verify': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Verify Aadhaar OTP and establish server-side X-token session',
+          responses: {
+            200: { description: 'Authenticated' },
+            404: { description: 'ABDM-1114: No ABHA linked to Aadhaar' },
+            422: { description: 'ABDM-1204: Invalid OTP' }
+          }
+        }
+      },
+      '/api/m1/auth/mobile/otp': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Initiate Mobile OTP login',
+          responses: { 200: { description: 'OTP sent; returns authSessionId and abdmTxnId' } }
+        }
+      },
+      '/api/m1/auth/mobile/verify': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Verify Mobile OTP and return ABHA account choices (stores T-token server-side)',
+          responses: { 200: { description: 'Account selection required (step: select_account)' } }
+        }
+      },
+      '/api/m1/auth/mobile/select-user': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Complete Mobile OTP login by selecting ABHA account (`login/verify/user`)',
+          responses: { 200: { description: 'Authenticated with server-side X-token' } }
+        }
+      },
+      '/api/m1/auth/resend-otp': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Resend login OTP reusing txnId (60s cooldown, max 2 resends)',
+          responses: { 200: { description: 'OTP resent' }, 429: { description: 'Cooldown or limit reached' } }
+        }
+      },
+      '/api/m1/auth/refresh': {
+        post: {
+          tags: ['M1 Authentication'],
+          summary: 'Refresh user X-token using server-side R-token',
+          responses: { 200: { description: 'User token refreshed' } }
+        }
+      },
+      '/api/m1/profile/abha': {
+        get: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Fetch ABHA profile from ABDM and sync unique guardian record in PostgreSQL',
+          parameters: [
+            { name: 'authSessionId', in: 'query', schema: { type: 'string' } },
+            { name: 'enrolmentId', in: 'query', schema: { type: 'string' } }
+          ],
+          responses: { 200: { description: 'Sanitized guardian profile and linked children' } }
+        }
+      },
+      '/api/m1/guardians/{guardianId}': {
+        get: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Retrieve guardian identity and linked internal child records',
+          parameters: [{ name: 'guardianId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Guardian and linked children' }, 404: { description: 'Not found' } }
+        }
+      },
+      '/api/m1/guardians/{guardianId}/children': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Register or link an internal child record to a verified guardian (keeps child_abha_number NULL)',
+          parameters: [{ name: 'guardianId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 201: { description: 'Child created and linked' }, 200: { description: 'Existing child linked' } }
         }
       }
     }

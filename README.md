@@ -2,38 +2,32 @@
 
 CHIP is a child health infrastructure platform prototype being built to integrate with India's **Ayushman Bharat Digital Mission (ABDM)** HIE-CM v3 sandbox across Milestones M1–M4.
 
-> **Status:** Phase 3 Parent/Guardian Aadhaar OTP ABHA enrolment implemented and tested locally (with live native Windows PostgreSQL migrations verified; ABDM API calls tested via mocks pending WombTo18 sandbox credentials). CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
+> **Status:** Milestone 1 (M1) implementation complete and locally verified (Express backend, Swagger/OpenAPI `0.5.0`, native Windows PostgreSQL schema & persistence, ABDM gateway/security layer, Aadhaar OTP enrolment, Aadhaar/Mobile OTP authentication, ABHA profile sync, guardian–child association, and React M1 UI). Live ABDM Sandbox API verification remains pending WombTo18 sandbox credentials and classification confirmation. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
 
 ---
 
 ## Current Implemented Capabilities
 
-- **Backend Foundation & ABDM Security Layer (`backend/`):**
+- **Backend & ABDM Security Layer (`backend/`):**
   - Express HTTP server (`GET /api/health`, `GET /api/health/db`, `GET /api/m1/capabilities`, `GET /api/abdm/foundation/status`)
   - OpenAPI 3.0.3 / Swagger UI (`/api-docs` and `/api-docs.json`)
   - Environment configuration parser & secret-redacting structured logger
-  - PostgreSQL `pg.Pool` connectivity checks and transactional SQL migration runner (`001_m1_foundation.sql` defining `guardians`, `children`, `guardian_child_links`, `consent_records`, and `abdm_transactions`)
-  - ABDM Gateway & Security services (`backend/src/services/abdm/`):
-    - Gateway session manager (`POST /api/hiecm/gateway/v3/sessions` with `client_credentials` token caching & concurrency deduplication)
-    - M1 public certificate retrieval & TTL caching (`GET /abha/api/v3/profile/public/certificate`)
-    - In-process RSA encryption helper (`RSA/ECB/OAEPWithSHA-1AndMGF1Padding` dynamic algorithm resolution, PEM key wrapping, ABHA dash preservation)
-    - Shared ABDM HTTP client (`REQUEST-ID` UUID, UTC `TIMESTAMP`, empty/non-JSON response handling, error-code normalization, sanitized transaction logging)
-  - M1 Parent/Guardian Aadhaar OTP Enrolment (`backend/src/services/m1/`, `backend/src/routes/m1EnrolRoutes.js`):
-    - Consent configuration endpoint (`GET /api/m1/enrol/consent`, tracking `abha-enrollment` `v1.4` and flagging `unconfirmed` private/government classification)
-    - Aadhaar OTP request & resend (`POST /api/m1/enrol/aadhaar/otp`, `POST /api/m1/enrol/aadhaar/resend-otp`, strict 12-digit validation, consent gate, 60s cooldown, max 2 resends)
-    - Aadhaar OTP verification & guardian upsert (`POST /api/m1/enrol/aadhaar/verify`, `isNew: true/false` handling, server-side user token retention, `guardians` + `consent_records` PostgreSQL persistence)
-    - Optional communication mobile OTP verification (`POST /api/m1/enrol/mobile/request-otp`, `POST /api/m1/enrol/mobile/verify`)
-    - ABHA address suggestions & preferred address assignment (`GET /api/m1/enrol/abha-address/suggestions`, `POST /api/m1/enrol/abha-address`)
-    - Dedicated Child ABHA guard (`POST /api/m1/enrol/child` returning `403` disabled pending NHA approval)
-- **Frontend Foundation (`frontend/`):**
-  - React + Vite foundation console polling CHIP backend health, PostgreSQL status, and M1 guardrails (`guardian_fallback` identity strategy, disabled Child ABHA notice, unconfirmed consent status)
+  - PostgreSQL `pg.Pool` connectivity checks and transactional SQL migration runner (`001_m1_foundation.sql`: `guardians`, `children`, `guardian_child_links`, `consent_records`, `abdm_transactions`)
+  - ABDM Gateway & Security services (`backend/src/services/abdm/`): gateway `client_credentials` token manager, M1 public certificate TTL cache, in-process RSA-OAEP SHA-1 encryption, shared HTTP client (`REQUEST-ID`, UTC `TIMESTAMP`), error normalization, and sanitized transaction logging
+  - M1 Enrolment, Authentication, Profile Sync & Child Association (`backend/src/services/m1/`, `backend/src/routes/`):
+    - Parent/Guardian Aadhaar OTP enrolment, consent (`abha-enrollment` `v1.4`) audit logging, OTP resend cooldown/limits, `isNew: true/false` handling, optional communication mobile OTP verify, ABHA address suggestions/claim, and `403` Child ABHA guard
+    - Aadhaar OTP login, 3-step Mobile OTP login (`T-token` + account chooser + `verify/user`), and `R-token` user token refresh
+    - ABHA profile sync (`GET /abha/api/v3/profile/account`) and transactional Guardian-to-Child internal record association
+- **Frontend M1 Console (`frontend/`):**
+  - React + Vite UI with system/PostgreSQL/M1 guardrail status, Guardian Enrolment (consent gate, masked Aadhaar, OTP/resend, ABHA address claim), Guardian Login (Aadhaar OTP & Mobile OTP account selector), and Profile & Child Association workflows
 - **Documentation & Governance:**
+  - M1 technical architecture & schema overview: [`docs/M1_ARCHITECTURE.md`](./docs/M1_ARCHITECTURE.md)
   - Verified source registry: [`docs/REFERENCES.md`](./docs/REFERENCES.md)
   - Native Windows PostgreSQL setup guide: [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md)
   - Environment placeholder template: [`.env.example`](./.env.example)
 
-**Pending implementation (not yet built):**
-- **M1:** Aadhaar OTP & Mobile OTP login endpoints, post-login profile retrieval, guardian-to-child linkage endpoints, and React M1 enrolment/login UI flows
+**Pending implementation / deferred scope:**
+- **M1 Deferred:** Find ABHA by mobile, Scan & Share, Forgot ABHA, biometric/face auth, demographic auth, profile editing/re-KYC, and Child ABHA (`authMethods: ["child"]` disabled pending NHA approval)
 - **M2–M4 (Future Scope):** HIP, HIU, and HPR/HFR milestones (pending separate scoping)
 
 ---
@@ -136,7 +130,7 @@ npm run build   # Builds frontend production bundle
 
 ## Current Limitations and Pending Integrations
 
-- Native Windows PostgreSQL (`postgresql-x64-17`) and `001_m1_foundation.sql` schema are configured and locally verified; live ABDM API sandbox calls remain pending credentials.
+- Native Windows PostgreSQL (`postgresql-x64-17`) and `001_m1_foundation.sql` schema are configured and locally verified; all ABDM external API calls are currently locally tested via mocks only.
 - ABDM Sandbox credentials (`clientId`, `clientSecret`, `X-CM-ID`), integrator classification (private vs. government for final consent wording), and NHA Child ABHA eligibility (`BENEFIT_NAME`) remain pending from WombTo18.
 - Dedicated Child ABHA endpoints remain disabled until NHA approval and sandbox support are confirmed; CHIP uses a Parent/Guardian ABHA fallback linked to distinct internal child records.
-- M1 authentication (Aadhaar OTP & Mobile OTP login), profile/child-association routes, React M1 interactive screens, live ABDM sandbox tests, and M2–M4 milestones remain pending.
+- Live ABDM sandbox verification of M1 flows and M2–M4 milestones remain pending.

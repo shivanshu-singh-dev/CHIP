@@ -22,10 +22,10 @@ export function createM1StatusRouter({ config, abdmFoundation }) {
         gatewaySession: 'implemented_pending_sandbox_test',
         publicCertificateAndEncryption: 'implemented_pending_sandbox_test',
         aadhaarOtpEnrolment: 'implemented_pending_sandbox_test',
-        aadhaarOtpLogin: 'not_implemented',
-        mobileOtpLogin: 'not_implemented',
-        profileRetrieval: 'not_implemented',
-        guardianChildAssociation: 'schema_ready_pending_api',
+        aadhaarOtpLogin: 'implemented_pending_sandbox_test',
+        mobileOtpLogin: 'implemented_pending_sandbox_test',
+        profileRetrieval: 'implemented_pending_sandbox_test',
+        guardianChildAssociation: 'implemented',
         childAbhaCreation: childAbhaAllowed
           ? 'not_implemented'
           : 'disabled_pending_nha_approval'

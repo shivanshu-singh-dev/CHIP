@@ -1,20 +1,29 @@
 import { useEffect, useState } from 'react';
-import { loadFoundationStatus } from './api/client.js';
+import * as defaultApi from './api/client.js';
+import EnrolPanel from './components/EnrolPanel.jsx';
+import LoginPanel from './components/LoginPanel.jsx';
+import ProfileAndChildPanel from './components/ProfileAndChildPanel.jsx';
 
 function StatusBadge({ state, label }) {
   return <span className={`badge badge-${state}`}>{label}</span>;
 }
 
-export default function App({ fetcher = loadFoundationStatus }) {
+export default function App({ api = defaultApi, fetcher = null }) {
+  const effectiveApi = fetcher
+    ? { ...defaultApi, loadFoundationStatus: fetcher }
+    : api;
+
+  const [tab, setTab] = useState('enrol');
   const [state, setState] = useState('pending');
   const [data, setData] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [activeSession, setActiveSession] = useState(null);
 
   async function refresh() {
     setState('pending');
     setErrorMessage('');
     try {
-      const result = await fetcher();
+      const result = await effectiveApi.loadFoundationStatus();
       setData(result);
       setState('success');
     } catch {
@@ -31,20 +40,24 @@ export default function App({ fetcher = loadFoundationStatus }) {
   const dbConnected = Boolean(data?.db?.ok && data?.db?.body?.status === 'connected');
   const capabilities = data?.capabilities?.body || null;
 
+  function handleGuardianSession(sessionInfo) {
+    setActiveSession(sessionInfo);
+  }
+
   return (
     <main className="container">
       <header className="hero">
-        <p className="eyebrow">ABDM HIE-CM v3 Sandbox Prototype</p>
+        <p className="eyebrow">ABDM HIE-CM v3 Sandbox Prototype — Milestone 1</p>
         <h1>CHIP — Child Health Infrastructure Platform</h1>
         <p className="subtitle">
-          Phase 1 foundation console. All ABDM gateway calls and secrets remain strictly on the
-          Express backend.
+          Parent/Guardian ABHA enrolment, authentication, profile sync, and internal child record
+          association. All ABDM tokens and secrets remain strictly on the Express backend.
         </p>
       </header>
 
       <section className="toolbar">
         <div>
-          <strong>System Poll State: </strong>
+          <strong>System Status: </strong>
           <StatusBadge
             state={state}
             label={
@@ -135,6 +148,40 @@ export default function App({ fetcher = loadFoundationStatus }) {
           )}
         </article>
       </section>
+
+      <nav className="tabs" aria-label="M1 Workflows">
+        <button
+          type="button"
+          className={tab === 'enrol' ? '' : 'secondary'}
+          onClick={() => setTab('enrol')}
+        >
+          1. Enrol Guardian (Aadhaar OTP)
+        </button>
+        <button
+          type="button"
+          className={tab === 'login' ? '' : 'secondary'}
+          onClick={() => setTab('login')}
+        >
+          2. Login Guardian (Aadhaar / Mobile)
+        </button>
+        <button
+          type="button"
+          className={tab === 'profile' ? '' : 'secondary'}
+          onClick={() => setTab('profile')}
+        >
+          3. Profile &amp; Child Association
+        </button>
+      </nav>
+
+      {tab === 'enrol' ? (
+        <EnrolPanel api={effectiveApi} onEnrolled={handleGuardianSession} />
+      ) : null}
+      {tab === 'login' ? (
+        <LoginPanel api={effectiveApi} onAuthenticated={handleGuardianSession} />
+      ) : null}
+      {tab === 'profile' ? (
+        <ProfileAndChildPanel api={effectiveApi} activeSession={activeSession} />
+      ) : null}
     </main>
   );
 }

@@ -14,7 +14,7 @@ body {
 }
 
 .container {
-  max-width: 960px;
+  max-width: 1020px;
   margin: 0 auto;
   padding: 2rem 1.25rem 3rem;
 }
@@ -54,6 +54,13 @@ body {
   border-radius: 8px;
 }
 
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 1.5rem 0 1rem;
+}
+
 button {
   padding: 0.5rem 0.9rem;
   border: 1px solid #0b5cab;
@@ -62,6 +69,11 @@ button {
   color: #ffffff;
   font-weight: 600;
   cursor: pointer;
+}
+
+button.secondary {
+  background: #ffffff;
+  color: #0b5cab;
 }
 
 button:disabled {
@@ -82,13 +94,111 @@ button:disabled {
   border-radius: 8px;
 }
 
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
 .card h2 {
-  margin: 0 0 0.65rem;
+  margin: 0;
   font-size: 1.1rem;
 }
 
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+input,
+select {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #bccad8;
+  border-radius: 6px;
+  font-size: 0.95rem;
+}
+
+.checkbox-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+}
+
+.consent-box {
+  padding: 0.85rem;
+  background: #f8fafc;
+  border: 1px solid #d7e1ec;
+  border-radius: 6px;
+}
+
+.consent-text {
+  font-size: 0.85rem;
+  color: #334155;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.notice {
+  padding: 0.65rem 0.85rem;
+  background: #fff8e1;
+  border: 1px solid #f0d78c;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  color: #705000;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chip {
+  background: #eef4fb;
+  color: #0b5cab;
+  border-color: #b7d1ee;
+}
+
+.account-row,
+.profile-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: #f8fafc;
+  border: 1px solid #d7e1ec;
+  border-radius: 6px;
+}
+
 .meta {
-  margin: 0.5rem 0 0;
+  margin: 0.35rem 0 0;
   font-size: 0.9rem;
   color: #516376;
 }
@@ -135,4 +245,10 @@ button:disabled {
   background: #fde2e1;
   border: 1px solid #f5b8b5;
   color: #9e1c1c;
+}
+
+.alert-success {
+  background: #daf5e6;
+  border: 1px solid #a3dfc0;
+  color: #146c3a;
 }

@@ -55,7 +55,12 @@ export function createAbdmFoundation({
           idempotent
         });
       } catch (err) {
-        if (err instanceof AbdmApiError && err.isAuthFailure && attempt === 1) {
+        if (
+          err instanceof AbdmApiError &&
+          err.isAuthFailure &&
+          err.abdmCode !== 'ABDM-1094' &&
+          attempt === 1
+        ) {
           gatewaySession.invalidateToken();
           token = await gatewaySession.getAccessToken({ forceRefresh: true });
           continue;
