@@ -1,0 +1,138 @@
+:root {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: #16222f;
+  background-color: #f4f7fa;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 3rem;
+}
+
+.hero {
+  margin-bottom: 1.5rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #0b5cab;
+}
+
+.hero h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.8rem;
+}
+
+.subtitle {
+  margin: 0;
+  color: #46586b;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  padding: 0.9rem 1rem;
+  background: #ffffff;
+  border: 1px solid #d7e1ec;
+  border-radius: 8px;
+}
+
+button {
+  padding: 0.5rem 0.9rem;
+  border: 1px solid #0b5cab;
+  border-radius: 6px;
+  background: #0b5cab;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.card {
+  padding: 1.1rem;
+  background: #ffffff;
+  border: 1px solid #d7e1ec;
+  border-radius: 8px;
+}
+
+.card h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1.1rem;
+}
+
+.meta {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+  color: #516376;
+}
+
+.list {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.list li {
+  margin-bottom: 0.35rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.badge-pending {
+  background: #fff4d6;
+  color: #8a5300;
+}
+
+.badge-success {
+  background: #daf5e6;
+  color: #146c3a;
+}
+
+.badge-failed {
+  background: #fde2e1;
+  color: #9e1c1c;
+}
+
+.alert {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+}
+
+.alert-error {
+  background: #fde2e1;
+  border: 1px solid #f5b8b5;
+  color: #9e1c1c;
+}

@@ -1,0 +1,68 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Local Credentials, Keys & Certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+secrets/
+credentials/
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+.venv/
+__pycache__/
+
+# Build & Coverage Outputs
+dist/
+build/
+out/
+.next/
+coverage/
+.nyc_output/
+
+# Logs & Runtime Artifacts
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+pids/
+*.pid
+*.seed
+
+# Local Databases, Dumps & Test Artifacts
+*.sqlite
+*.db
+*.dump
+*.sql.gz
+test-results/
+playwright-report/
+abdm-reports/
+*.raw.json
+
+# Local Agent Instructions & Workspace Config
+/AGENTS.md
+/.agents/
+
+# Temporary, OS & Editor Files
+tmp/
+temp/
+*.tmp
+*.temp
+*.swp
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

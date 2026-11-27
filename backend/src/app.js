@@ -1,0 +1,51 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
+import { buildConfig } from './config/env.js';
+import { createLogger } from './utils/logger.js';
+import { buildOpenApiSpec } from './docs/openapi.js';
+import { createHealthRouter } from './routes/healthRoutes.js';
+import { createM1StatusRouter } from './routes/m1StatusRoutes.js';
+
+/**
+ * Constructs the CHIP Express application with injectable config, DB pool, and logger.
+ */
+export function createApp({
+  config = buildConfig(),
+  dbPool = null,
+  logger = createLogger()
+} = {}) {
+  const app = express();
+  const openApiSpec = buildOpenApiSpec();
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: config.frontendOrigin,
+      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS']
+    })
+  );
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api-docs.json', (_req, res) => {
+    res.status(200).json(openApiSpec);
+  });
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+  app.use('/api', createHealthRouter({ config, dbPool }));
+  app.use('/api', createM1StatusRouter({ config }));
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: 'Not Found' });
+  });
+
+  app.use((err, _req, res, _next) => {
+    logger.error('Unhandled Express error', { message: err?.message, code: err?.code });
+    res.status(err?.statusCode || 500).json({
+      error: 'Internal Server Error'
+    });
+  });
+
+  return app;
+}

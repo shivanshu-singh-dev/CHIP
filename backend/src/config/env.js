@@ -1,0 +1,75 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+const ALLOWED_INTEGRATOR_TYPES = new Set(['unconfirmed', 'private', 'government']);
+const PLACEHOLDER_SECRETS = new Set([
+  '',
+  'CHANGE_ME_LOCAL_DB_PASSWORD',
+  'YOUR_SANDBOX_CLIENT_ID',
+  'YOUR_SANDBOX_CLIENT_SECRET'
+]);
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+
+/**
+ * Loads `.env` from the repository root without overwriting already-set env vars.
+ */
+export function loadRootEnv(envPath = path.join(REPO_ROOT, '.env')) {
+  dotenv.config({ path: envPath, quiet: true });
+}
+
+/**
+ * Parses and validates runtime configuration from environment variables.
+ */
+export function buildConfig(env = process.env) {
+  const port = Number.parseInt(env.PORT || '4000', 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid PORT value: "${env.PORT}"`);
+  }
+
+  const integratorType = (env.ABDM_INTEGRATOR_TYPE || 'unconfirmed').trim().toLowerCase();
+  if (!ALLOWED_INTEGRATOR_TYPES.has(integratorType)) {
+    throw new Error(
+      `Invalid ABDM_INTEGRATOR_TYPE "${env.ABDM_INTEGRATOR_TYPE}". Expected: unconfirmed, private, or government.`
+    );
+  }
+
+  const certCacheTtlMs = Number.parseInt(env.ABDM_CERT_CACHE_TTL_MS || '3600000', 10);
+  if (!Number.isInteger(certCacheTtlMs) || certCacheTtlMs < 1000) {
+    throw new Error(`Invalid ABDM_CERT_CACHE_TTL_MS value: "${env.ABDM_CERT_CACHE_TTL_MS}"`);
+  }
+
+  const rawDatabaseUrl = (env.DATABASE_URL || '').trim();
+  const hasPlaceholderPassword = rawDatabaseUrl.includes('CHANGE_ME_LOCAL_DB_PASSWORD');
+
+  const abdmClientId = (env.ABDM_CLIENT_ID || '').trim();
+  const abdmClientSecret = (env.ABDM_CLIENT_SECRET || '').trim();
+
+  return {
+    nodeEnv: (env.NODE_ENV || 'development').trim(),
+    port,
+    frontendOrigin: (env.FRONTEND_ORIGIN || 'http://localhost:5173').trim(),
+    databaseUrl: rawDatabaseUrl,
+    databaseConfigured: Boolean(rawDatabaseUrl) && !hasPlaceholderPassword,
+    pgSsl: String(env.PG_SSL || 'false').toLowerCase() === 'true',
+    abdm: {
+      env: (env.ABDM_ENV || 'sandbox').trim(),
+      gatewayBaseUrl: (env.ABDM_GATEWAY_BASE_URL || 'https://dev.abdm.gov.in').trim(),
+      abhaBaseUrl: (env.ABDM_ABHA_BASE_URL || 'https://abhasbx.abdm.gov.in').trim(),
+      cmId: (env.ABDM_CM_ID || 'sbx').trim(),
+      clientId: abdmClientId,
+      clientSecret: abdmClientSecret,
+      credentialsConfigured:
+        Boolean(abdmClientId) &&
+        Boolean(abdmClientSecret) &&
+        !PLACEHOLDER_SECRETS.has(abdmClientId) &&
+        !PLACEHOLDER_SECRETS.has(abdmClientSecret),
+      certCacheTtlMs,
+      integratorType,
+      childAbhaEnabled: String(env.ABDM_CHILD_ABHA_ENABLED || 'false').toLowerCase() === 'true',
+      benefitName: (env.ABDM_BENEFIT_NAME || '').trim()
+    }
+  };
+}

@@ -1,0 +1,19 @@
+{
+  "name": "chip-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CHIP (Child Health Infrastructure Platform) — ABDM sandbox prototype",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=frontend run build",
+    "migrate": "npm --workspace=backend run migrate",
+    "db:check": "npm --workspace=backend run db:check",
+    "test": "npm --workspace=backend test && npm --workspace=frontend test",
+    "check": "npm --workspace=backend run check && npm --workspace=frontend run build"
+  }
+}
