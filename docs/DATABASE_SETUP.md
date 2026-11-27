@@ -52,13 +52,13 @@ Start-Service postgresql-x64-17
 
 ## 3. Create CHIP Database Role and Database
 
-Using `psql` (run from `S:\CHIP`, entering your superuser password when prompted and supplying a separate strong local password for `chip_app`):
+Using `psql` (run from `S:\CHIP`, entering your `postgres` superuser password when prompted and supplying a separate strong local password for `chip_app`; keep PowerShell single quotes around `'chip_password=...'` so special characters are not expanded):
 
 ```powershell
-psql -U postgres -h localhost -v chip_password="'<YOUR_LOCAL_CHIP_APP_PASSWORD>'" -f backend/db/bootstrap.sql
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -h localhost -v 'chip_password=YOUR_LOCAL_CHIP_APP_PASSWORD' -f backend/db/bootstrap.sql
 ```
 
-Or run the equivalent statements inside **pgAdmin 4** Query Tool (`backend/db/bootstrap.sql`), replacing the password variable with your chosen local password for `chip_app`.
+Or run the equivalent `CREATE ROLE` / `CREATE DATABASE` SQL statements inside **pgAdmin 4** Query Tool, supplying your own local password for `chip_app`.
 
 ---
 

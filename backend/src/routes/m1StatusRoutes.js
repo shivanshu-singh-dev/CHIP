@@ -21,7 +21,7 @@ export function createM1StatusRouter({ config, abdmFoundation }) {
       operations: {
         gatewaySession: 'implemented_pending_sandbox_test',
         publicCertificateAndEncryption: 'implemented_pending_sandbox_test',
-        aadhaarOtpEnrolment: 'not_implemented',
+        aadhaarOtpEnrolment: 'implemented_pending_sandbox_test',
         aadhaarOtpLogin: 'not_implemented',
         mobileOtpLogin: 'not_implemented',
         profileRetrieval: 'not_implemented',

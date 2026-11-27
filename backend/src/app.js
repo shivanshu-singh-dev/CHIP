@@ -7,22 +7,33 @@ import { createLogger } from './utils/logger.js';
 import { buildOpenApiSpec } from './docs/openapi.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createM1StatusRouter } from './routes/m1StatusRoutes.js';
+import { createM1EnrolRouter } from './routes/m1EnrolRoutes.js';
 import { createAbdmFoundation } from './services/abdm/index.js';
+import { createM1EnrolmentService } from './services/m1/enrolmentService.js';
 
 /**
- * Constructs the CHIP Express application with injectable config, DB pool, logger, and ABDM foundation.
+ * Constructs the CHIP Express application with injectable config, DB pool, logger, and M1 services.
  */
 export function createApp({
   config = buildConfig(),
   dbPool = null,
   logger = createLogger(),
   abdmFoundation = null,
+  enrolmentService = null,
   fetchImpl = globalThis.fetch
 } = {}) {
   const app = express();
   const openApiSpec = buildOpenApiSpec();
   const foundation =
     abdmFoundation || createAbdmFoundation({ config, dbPool, logger, fetchImpl });
+  const m1Enrol =
+    enrolmentService ||
+    createM1EnrolmentService({
+      config,
+      abdmFoundation: foundation,
+      dbPool,
+      logger
+    });
 
   app.use(helmet());
   app.use(
@@ -40,6 +51,7 @@ export function createApp({
 
   app.use('/api', createHealthRouter({ config, dbPool }));
   app.use('/api', createM1StatusRouter({ config, abdmFoundation: foundation }));
+  app.use('/api', createM1EnrolRouter({ enrolmentService: m1Enrol }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

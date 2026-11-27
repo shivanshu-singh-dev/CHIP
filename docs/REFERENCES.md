@@ -72,3 +72,7 @@ Last verified: **2026-11-27**
 7. **Consent Language Dependence on Integrator Classification:**
    - `abdm-m1` (`create-abha-aadhaar-otp.md`, `CRT_ABHA_102`) states that private entities omit the word `"government"` from the facility consent language declarations, whereas government entities show it as written; `enrol/byAadhaar` uses `consent.code: "abha-enrollment"` and `consent.version: "1.4"`.
    - **Resolution:** Consent variant selection remains unfinalised until WombTo18 confirms private vs. government integrator classification.
+
+8. **ABHA Address Creation Response Shape (`enrol/abha-address`):**
+   - `08-m1-post-v3-enrollment-enrol-abha-address-create-abha-aadhaar-otp` lists `txnId`, `abhaAddress`, `preferred` in its schema bullet list, whereas its 200 example response and `abdm-m1` skill exit condition show `txnId`, `healthIdNumber`, `preferredAbhaAddress`.
+   - **Resolution:** CHIP parses both `preferredAbhaAddress || abhaAddress` and `healthIdNumber || ABHANumber` defensively.

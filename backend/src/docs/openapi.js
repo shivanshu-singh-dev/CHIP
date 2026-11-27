@@ -7,9 +7,9 @@ export function buildOpenApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'CHIP — Child Health Infrastructure Platform API',
-      version: '0.2.0',
+      version: '0.3.0',
       description:
-        'ABDM HIE-CM v3 sandbox prototype API. Provides health, PostgreSQL readiness, M1 capability discovery, and sanitized ABDM gateway/certificate foundation status.'
+        'ABDM HIE-CM v3 sandbox prototype API. Provides health, PostgreSQL readiness, M1 capability discovery, ABDM gateway/certificate foundation status, and Parent/Guardian Aadhaar OTP enrolment endpoints.'
     },
     servers: [
       {
@@ -19,7 +19,8 @@ export function buildOpenApiSpec() {
     ],
     tags: [
       { name: 'Health', description: 'Service and PostgreSQL readiness endpoints' },
-      { name: 'M1 Capabilities', description: 'M1 identity configuration and sandbox readiness status' }
+      { name: 'M1 Capabilities', description: 'M1 identity configuration and sandbox readiness status' },
+      { name: 'M1 Enrolment', description: 'Parent/Guardian Aadhaar OTP ABHA enrolment workflows' }
     ],
     paths: {
       '/api/health': {
@@ -140,6 +141,79 @@ export function buildOpenApiSpec() {
               }
             }
           }
+        }
+      },
+      '/api/m1/enrol/consent': {
+        get: {
+          tags: ['M1 Enrolment'],
+          summary: 'Retrieve ABHA enrolment Terms & Conditions (v1.4) and classification consent status',
+          responses: { 200: { description: 'Consent template metadata' } }
+        }
+      },
+      '/api/m1/enrol/aadhaar/otp': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Validate consent & Aadhaar number, then request Aadhaar OTP from ABDM',
+          responses: {
+            200: { description: 'OTP sent; returns CHIP enrolmentId and masked mobile message' },
+            400: { description: 'Missing consent or invalid Aadhaar format' }
+          }
+        }
+      },
+      '/api/m1/enrol/aadhaar/resend-otp': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Resend Aadhaar OTP reusing the active txnId (60s cooldown, max 2 resends)',
+          responses: {
+            200: { description: 'OTP resent' },
+            429: { description: 'Cooldown active or max 2 resends exceeded' }
+          }
+        }
+      },
+      '/api/m1/enrol/aadhaar/verify': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Verify Aadhaar OTP (`enrol/byAadhaar`), handle isNew true/false, and upsert Guardian',
+          responses: {
+            200: { description: 'Guardian ABHA created or existing ABHA returned' },
+            422: { description: 'Invalid OTP; keeps txnId active for retry' }
+          }
+        }
+      },
+      '/api/m1/enrol/mobile/request-otp': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Optional: send OTP to verify a non-Aadhaar communication mobile number',
+          responses: { 200: { description: 'Communication mobile OTP requested' } }
+        }
+      },
+      '/api/m1/enrol/mobile/verify': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Optional: verify communication mobile OTP (`enrollment/auth/byAbdm`)',
+          responses: { 200: { description: 'Communication mobile verified' } }
+        }
+      },
+      '/api/m1/enrol/abha-address/suggestions': {
+        get: {
+          tags: ['M1 Enrolment'],
+          summary: 'Fetch ABHA address suggestions for an active enrolmentId',
+          parameters: [{ name: 'enrolmentId', in: 'query', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Suggested ABHA addresses' } }
+        }
+      },
+      '/api/m1/enrol/abha-address': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Validate and claim preferred ABHA address for an active enrolmentId',
+          responses: { 200: { description: 'Preferred ABHA address assigned and saved' } }
+        }
+      },
+      '/api/m1/enrol/child': {
+        post: {
+          tags: ['M1 Enrolment'],
+          summary: 'Dedicated Child ABHA endpoint (disabled pending NHA Government-integrator approval)',
+          responses: { 403: { description: 'Disabled pending WombTo18/NHA eligibility confirmation' } }
         }
       }
     }
