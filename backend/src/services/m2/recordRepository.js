@@ -212,24 +212,28 @@ export function createM2RecordRepository(pool) {
       return res.rows;
     },
 
-    async getHealthRecordsForTransfer({ careContextRefs, dateFrom, dateTo }) {
+    async getHealthRecordsForTransfer({ careContextRefs, dateFrom, dateTo, hiTypes = null }) {
       assertPool();
       const params = [careContextRefs];
-      let dateClause = '';
+      let extraClause = '';
       if (dateFrom) {
         params.push(dateFrom);
-        dateClause += ` AND hr.recorded_at >= $${params.length}`;
+        extraClause += ` AND hr.recorded_at >= $${params.length}`;
       }
       if (dateTo) {
         params.push(dateTo);
-        dateClause += ` AND hr.recorded_at <= $${params.length}`;
+        extraClause += ` AND hr.recorded_at <= $${params.length}`;
+      }
+      if (Array.isArray(hiTypes) && hiTypes.length > 0) {
+        params.push(hiTypes);
+        extraClause += ` AND hr.hi_type = ANY($${params.length}::text[])`;
       }
       const res = await pool.query(
         `SELECT hr.*, cc.reference_number AS care_context_reference
          FROM health_records hr
          JOIN care_contexts cc ON cc.id = hr.care_context_id
          WHERE cc.reference_number = ANY($1::text[])
-         ${dateClause}
+         ${extraClause}
          ORDER BY hr.recorded_at ASC`,
         params
       );

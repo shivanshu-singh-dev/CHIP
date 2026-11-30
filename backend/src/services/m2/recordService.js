@@ -68,7 +68,13 @@ export function createM2RecordService({ recordRepository, config }) {
         throw err;
       }
 
-      const effectiveDate = recordedAt || new Date().toISOString();
+      if (recordedAt !== undefined && recordedAt !== null && Number.isNaN(new Date(recordedAt).getTime())) {
+        const err = new Error('Invalid recordedAt timestamp.');
+        err.status = 400;
+        throw err;
+      }
+
+      const effectiveDate = recordedAt ? new Date(recordedAt).toISOString() : new Date().toISOString();
       const facility = {
         hipId: config.abdm.hipId || 'CHIP-SANDBOX-HIP',
         hfrId: config.abdm.hfrId || config.abdm.hipId || 'CHIP-SANDBOX-HFR',

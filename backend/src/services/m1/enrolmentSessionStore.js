@@ -2,13 +2,36 @@ import crypto from 'node:crypto';
 
 const RESEND_COOLDOWN_MS = 60_000;
 const MAX_RESENDS = 2;
+const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
+const MAX_SESSIONS = 1000;
 
 /**
  * In-memory server-side store for active M1 enrolment transactions and user tokens.
- * Never stores plaintext Aadhaar, OTPs, or raw DB secrets, and never exposes ABDM tokens to clients.
+ * Never stores plaintext Aadhaar, OTPs, or raw DB secrets, and evicts expired/excess sessions.
  */
-export function createEnrolmentSessionStore({ nowFn = () => Date.now() } = {}) {
+export function createEnrolmentSessionStore({
+  nowFn = () => Date.now(),
+  sessionTtlMs = SESSION_TTL_MS,
+  maxSessions = MAX_SESSIONS
+} = {}) {
   const sessions = new Map();
+
+  function isExpired(session, now = nowFn()) {
+    return now - session.updatedAtMs >= sessionTtlMs;
+  }
+
+  function pruneSessions(now = nowFn()) {
+    for (const [id, s] of sessions) {
+      if (isExpired(s, now)) {
+        sessions.delete(id);
+      }
+    }
+    while (sessions.size >= maxSessions) {
+      const oldestKey = sessions.keys().next().value;
+      if (!oldestKey) break;
+      sessions.delete(oldestKey);
+    }
+  }
 
   function createSession({
     abdmTxnId,
@@ -17,8 +40,9 @@ export function createEnrolmentSessionStore({ nowFn = () => Date.now() } = {}) {
     consentRecordId = null,
     integratorClassification = 'unconfirmed'
   }) {
-    const id = crypto.randomUUID();
     const now = nowFn();
+    pruneSessions(now);
+    const id = crypto.randomUUID();
     const session = {
       id,
       abdmTxnId,
@@ -44,7 +68,13 @@ export function createEnrolmentSessionStore({ nowFn = () => Date.now() } = {}) {
   }
 
   function getSession(id) {
-    return sessions.get(id) || null;
+    const session = sessions.get(id);
+    if (!session) return null;
+    if (isExpired(session)) {
+      sessions.delete(id);
+      return null;
+    }
+    return session;
   }
 
   function checkResendEligibility(count, nextAllowedMs) {

@@ -294,10 +294,26 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         throw err;
       }
 
+      if (dateFrom && Number.isNaN(new Date(dateFrom).getTime())) {
+        const err = new Error('Invalid dateFrom timestamp.');
+        err.status = 400;
+        throw err;
+      }
+      if (dateTo && Number.isNaN(new Date(dateTo).getTime())) {
+        const err = new Error('Invalid dateTo timestamp.');
+        err.status = 400;
+        throw err;
+      }
+
       const effectiveFrom = dateFrom ? new Date(dateFrom).toISOString() : artefact.date_from;
       const effectiveTo = dateTo ? new Date(dateTo).toISOString() : artefact.date_to;
       if (!effectiveFrom || !effectiveTo) {
         const err = new Error('dateFrom and dateTo are required (either on request or fetched artefact).');
+        err.status = 400;
+        throw err;
+      }
+      if (new Date(effectiveFrom).getTime() > new Date(effectiveTo).getTime()) {
+        const err = new Error('dateFrom must be <= dateTo.');
         err.status = 400;
         throw err;
       }

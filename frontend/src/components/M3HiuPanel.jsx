@@ -108,10 +108,13 @@ export default function M3HiuPanel({ api = defaultApi }) {
   }
 
   async function handleInspectReceived(id) {
+    setErrorMessage('');
     const res = await api.getM3ReceivedRecordById(id);
-    if (res.ok) {
-      setSelectedRecord(res.body.record);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'Failed to load received FHIR record.');
+      return;
     }
+    setSelectedRecord(res.body.record);
   }
 
   const readiness = dashboard?.readiness;

@@ -12,6 +12,10 @@ import {
 } from '../src/services/m2/fideliusCrypto.js';
 import { createHipService } from '../src/services/m2/hipService.js';
 import { createHfrService } from '../src/services/m4/hfrService.js';
+import { createM2RecordService } from '../src/services/m2/recordService.js';
+import { createHiuService } from '../src/services/m3/hiuService.js';
+import { createUserSessionStore } from '../src/services/m1/userSessionStore.js';
+import { createEnrolmentSessionStore } from '../src/services/m1/enrolmentSessionStore.js';
 
 function startTestServer(app) {
   return new Promise((resolve) => {
@@ -293,4 +297,69 @@ test('M4 HFR searchFacilities clamps extreme page and resultsPerPage bounds', as
   await hfrService.searchFacilities({ facilityName: 'Clinic', page: -5, resultsPerPage: 999999 });
   assert.equal(sentBody.page, 1);
   assert.equal(sentBody.resultsPerPage, 50);
+});
+
+test('M1 userSessionStore and enrolmentSessionStore evict expired and excess sessions', () => {
+  let now = 1_000_000;
+  const userStore = createUserSessionStore({ nowFn: () => now, sessionTtlMs: 5000, maxSessions: 2 });
+  const s1 = userStore.createAuthSession({ method: 'aadhaar_otp', abdmTxnId: 'tx-1' });
+  const s2 = userStore.createAuthSession({ method: 'aadhaar_otp', abdmTxnId: 'tx-2' });
+  const s3 = userStore.createAuthSession({ method: 'aadhaar_otp', abdmTxnId: 'tx-3' });
+
+  // maxSessions = 2 evicted s1
+  assert.equal(userStore.getSession(s1.id), null);
+  assert.ok(userStore.getSession(s2.id));
+  assert.ok(userStore.getSession(s3.id));
+
+  // TTL expiry evicts s2 and s3
+  now += 6000;
+  assert.equal(userStore.getSession(s2.id), null);
+
+  const enrolStore = createEnrolmentSessionStore({ nowFn: () => now, sessionTtlMs: 5000, maxSessions: 2 });
+  const e1 = enrolStore.createSession({ abdmTxnId: 'e-1' });
+  now += 6000;
+  assert.equal(enrolStore.getSession(e1.id), null);
+});
+
+test('M2 createHealthRecord and M3 initiateHealthInfoRequest reject malformed date strings with 400', async () => {
+  const config = buildConfig({ NODE_ENV: 'test', ABDM_HIU_ID: 'CHIP-HIU' });
+  const recSvc = createM2RecordService({
+    recordRepository: {
+      async getChildById() {
+        return { id: 'c1', full_name: 'Child', gender: 'M' };
+      }
+    },
+    config
+  });
+
+  await assert.rejects(
+    () =>
+      recSvc.createHealthRecord({
+        childId: 'c1',
+        hiType: 'ImmunizationRecord',
+        recordedAt: 'not-a-date'
+      }),
+    (err) => err.status === 400
+  );
+
+  const hiuSvc = createHiuService({
+    config,
+    abdmFoundation: {},
+    hiuRepository: {
+      async getArtefactById() {
+        return { artefact_id: 'art-1', status: 'GRANTED' };
+      }
+    },
+    recordRepository: null
+  });
+
+  await assert.rejects(
+    () =>
+      hiuSvc.initiateHealthInfoRequest({
+        artefactId: 'art-1',
+        dateFrom: 'bad-date',
+        dateTo: '2026-12-01T00:00:00.000Z'
+      }),
+    (err) => err.status === 400
+  );
 });

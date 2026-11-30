@@ -780,15 +780,16 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
       // Fetch FHIR bundles for consented care contexts, enforcing permitted hiTypes & date range
       const careContextRefs = Array.isArray(consent.care_context_refs) ? consent.care_context_refs : [];
       const permittedHiTypes = Array.isArray(consent.hi_types) && consent.hi_types.length > 0
-        ? new Set(consent.hi_types)
+        ? consent.hi_types
         : null;
       const fetchedRecords = await recordRepository.getHealthRecordsForTransfer({
         careContextRefs,
         dateFrom: reqFrom,
-        dateTo: reqTo
+        dateTo: reqTo,
+        hiTypes: permittedHiTypes
       });
       const records = permittedHiTypes
-        ? fetchedRecords.filter((rec) => permittedHiTypes.has(rec.hi_type))
+        ? fetchedRecords.filter((rec) => permittedHiTypes.includes(rec.hi_type))
         : fetchedRecords;
 
       let encryptedTransferPayload = null;

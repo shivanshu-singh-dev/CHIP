@@ -1,18 +1,26 @@
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {})
-    },
-    ...options
-  });
-  const body = await response.json().catch(() => null);
-  return {
-    ok: response.ok,
-    status: response.status,
-    body
-  };
+  try {
+    const response = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {})
+      },
+      ...options
+    });
+    const body = await response.json().catch(() => null);
+    return {
+      ok: response.ok,
+      status: response.status,
+      body
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      body: { error: 'Network error: unable to reach CHIP backend.' }
+    };
+  }
 }
 
 export async function loadFoundationStatus() {

@@ -50,7 +50,7 @@ export default function App({ api = defaultApi, fetcher = null }) {
   return (
     <main className="container">
       <header className="hero">
-        <p className="eyebrow">ABDM HIE-CM v3 Sandbox Prototype — Milestone 1</p>
+        <p className="eyebrow">ABDM HIE-CM v3 Sandbox Prototype — Milestones M1–M4</p>
         <h1>CHIP — Child Health Infrastructure Platform</h1>
         <p className="subtitle">
           Parent/Guardian ABHA enrolment, authentication, profile sync, and internal child record

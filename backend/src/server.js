@@ -18,11 +18,27 @@ const server = app.listen(config.port, () => {
   });
 });
 
+// Guard against slow-loris / hung keep-alive sockets
+server.requestTimeout = 30_000;
+server.headersTimeout = 15_000;
+server.keepAliveTimeout = 5_000;
+
+let isShuttingDown = false;
 async function shutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   logger.info('Shutdown signal received', { signal });
+
+  const forceTimer = setTimeout(() => {
+    logger.warn('Forced shutdown after timeout');
+    process.exit(1);
+  }, 10_000);
+  forceTimer.unref();
+
   server.close(async () => {
+    clearTimeout(forceTimer);
     if (dbPool) {
-      await dbPool.end();
+      await dbPool.end().catch(() => null);
     }
     process.exit(0);
   });

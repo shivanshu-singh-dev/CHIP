@@ -129,10 +129,13 @@ export default function M2HipPanel({ api = defaultApi }) {
   }
 
   async function handleInspectRecord(recordId) {
+    setErrorMessage('');
     const res = await api.getM2RecordById(recordId);
-    if (res.ok) {
-      setSelectedRecord(res.body.record);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'Failed to load health record details.');
+      return;
     }
+    setSelectedRecord(res.body.record);
   }
 
   async function handleGenerateLinkToken() {

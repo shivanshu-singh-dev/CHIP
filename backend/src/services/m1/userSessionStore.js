@@ -3,17 +3,47 @@ import crypto from 'node:crypto';
 const RESEND_COOLDOWN_MS = 60_000;
 const MAX_RESENDS = 2;
 const TOKEN_EXPIRY_SKEW_MS = 30_000;
+const UNUSED_SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour for unauthenticated OTP flows
+const MAX_SESSIONS = 1000;
 
 /**
  * Server-side store for M1 login/authentication flows and active user tokens (T-token, X-token, R-token).
- * Keeps all ABDM user tokens strictly on the backend.
+ * Keeps all ABDM user tokens strictly on the backend and evicts expired/excess sessions.
  */
-export function createUserSessionStore({ nowFn = () => Date.now() } = {}) {
+export function createUserSessionStore({
+  nowFn = () => Date.now(),
+  sessionTtlMs = UNUSED_SESSION_TTL_MS,
+  maxSessions = MAX_SESSIONS
+} = {}) {
   const sessions = new Map();
 
+  function isExpired(session, now = nowFn()) {
+    if (session.refreshExpiresAtMs > 0) {
+      return now >= session.refreshExpiresAtMs;
+    }
+    if (session.xTokenExpiresAtMs > 0) {
+      return now >= session.xTokenExpiresAtMs;
+    }
+    return now - session.updatedAtMs >= sessionTtlMs;
+  }
+
+  function pruneSessions(now = nowFn()) {
+    for (const [id, s] of sessions) {
+      if (isExpired(s, now)) {
+        sessions.delete(id);
+      }
+    }
+    while (sessions.size >= maxSessions) {
+      const oldestKey = sessions.keys().next().value;
+      if (!oldestKey) break;
+      sessions.delete(oldestKey);
+    }
+  }
+
   function createAuthSession({ method, abdmTxnId, encryptedLoginId = null, maskedMessage = '' }) {
-    const id = crypto.randomUUID();
     const now = nowFn();
+    pruneSessions(now);
+    const id = crypto.randomUUID();
     const session = {
       id,
       method,
@@ -40,7 +70,13 @@ export function createUserSessionStore({ nowFn = () => Date.now() } = {}) {
   }
 
   function getSession(id) {
-    return sessions.get(id) || null;
+    const session = sessions.get(id);
+    if (!session) return null;
+    if (isExpired(session)) {
+      sessions.delete(id);
+      return null;
+    }
+    return session;
   }
 
   function checkResendEligibility(session) {
