@@ -7,9 +7,9 @@ export function buildOpenApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'CHIP — Child Health Infrastructure Platform API',
-      version: '0.5.0',
+      version: '0.6.0',
       description:
-        'ABDM HIE-CM v3 sandbox prototype API (Milestone 1). Provides health, PostgreSQL readiness, M1 capability discovery, ABDM gateway/certificate foundation status, Parent/Guardian Aadhaar OTP enrolment, Aadhaar/Mobile OTP authentication, ABHA profile sync, and Guardian-to-Child internal association.'
+        'ABDM HIE-CM v3 sandbox prototype API (Milestones 1 & 2). Provides health, PostgreSQL readiness, M1 ABHA identity workflows, and M2 HIP clinical health records (ImmunizationRecord, WellnessRecord, OPConsultRecord), NRCeS FHIR R4 v6.5.0 bundle generation/validation, care context linking, consent notification handling, and ECDH-encrypted health information transfer.'
     },
     servers: [
       {
@@ -22,7 +22,10 @@ export function buildOpenApiSpec() {
       { name: 'M1 Capabilities', description: 'M1 identity configuration and sandbox readiness status' },
       { name: 'M1 Enrolment', description: 'Parent/Guardian Aadhaar OTP ABHA enrolment workflows' },
       { name: 'M1 Authentication', description: 'Aadhaar OTP and Mobile OTP ABHA login and token refresh' },
-      { name: 'M1 Profile & Child Link', description: 'ABHA profile sync and Guardian-to-Child internal linkage' }
+      { name: 'M1 Profile & Child Link', description: 'ABHA profile sync and Guardian-to-Child internal linkage' },
+      { name: 'M2 Clinical Records & FHIR', description: 'Care contexts, pediatric clinical records, and NRCeS FHIR R4 v6.5.0 validation' },
+      { name: 'M2 HIP Linking', description: 'Link token generation, HIP-initiated linking, context notify, and SMS notify' },
+      { name: 'M2 ABDM Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for linking, discovery, consent, and data flow' }
     ],
     paths: {
       '/api/health': {
@@ -296,6 +299,138 @@ export function buildOpenApiSpec() {
           summary: 'Register or link an internal child record to a verified guardian (keeps child_abha_number NULL)',
           parameters: [{ name: 'guardianId', in: 'path', required: true, schema: { type: 'string' } }],
           responses: { 201: { description: 'Child created and linked' }, 200: { description: 'Existing child linked' } }
+        }
+      },
+      '/api/m2/readiness': {
+        get: {
+          tags: ['M2 HIP Linking'],
+          summary: 'Check M2 HIP facility ID and callback URL readiness',
+          responses: { 200: { description: 'Readiness status with blockers and warnings' } }
+        }
+      },
+      '/api/m2/dashboard': {
+        get: {
+          tags: ['M2 HIP Linking'],
+          summary: 'Fetch M2 link tokens, link requests, consents, data transfer requests, and callback audit',
+          responses: { 200: { description: 'M2 dashboard state' } }
+        }
+      },
+      '/api/m2/children': {
+        get: {
+          tags: ['M2 Clinical Records & FHIR'],
+          summary: 'List registered children eligible for M2 care contexts and clinical records',
+          responses: { 200: { description: 'Registered children' } }
+        }
+      },
+      '/api/m2/care-contexts': {
+        get: {
+          tags: ['M2 Clinical Records & FHIR'],
+          summary: 'List care contexts and their linking status',
+          responses: { 200: { description: 'Care contexts' } }
+        }
+      },
+      '/api/m2/records': {
+        get: {
+          tags: ['M2 Clinical Records & FHIR'],
+          summary: 'List clinical health records (metadata and FHIR validation status)',
+          responses: { 200: { description: 'Health records' } }
+        },
+        post: {
+          tags: ['M2 Clinical Records & FHIR'],
+          summary: 'Create a child clinical record (ImmunizationRecord, WellnessRecord, OPConsultRecord), generate & validate FHIR R4 bundle',
+          responses: { 201: { description: 'Care context and validated FHIR record stored' }, 400: { description: 'Validation error' } }
+        }
+      },
+      '/api/m2/records/{id}': {
+        get: {
+          tags: ['M2 Clinical Records & FHIR'],
+          summary: 'Inspect a single health record including its full FHIR R4 DocumentBundle',
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Health record and FHIR bundle' }, 404: { description: 'Not found' } }
+        }
+      },
+      '/api/m2/fhir/validate': {
+        post: {
+          tags: ['M2 Clinical Records & FHIR'],
+          summary: 'Validate an NRCeS FHIR R4 v6.5.0 DocumentBundle',
+          responses: { 200: { description: 'Valid FHIR DocumentBundle' }, 400: { description: 'Validation errors' } }
+        }
+      },
+      '/api/m2/link-token/generate': {
+        post: {
+          tags: ['M2 HIP Linking'],
+          summary: 'Generate or reuse a 6-month ABDM HIP link token (/api/hiecm/v3/token/generate-token)',
+          responses: { 200: { description: 'Existing valid link token reused' }, 202: { description: 'Accepted by ABDM; awaiting callback' } }
+        }
+      },
+      '/api/m2/link/carecontext': {
+        post: {
+          tags: ['M2 HIP Linking'],
+          summary: 'Initiate HIP-initiated care context linking (/api/hiecm/hip/v3/link/carecontext)',
+          responses: { 202: { description: 'Accepted by ABDM; awaiting /v3/link/on_carecontext' } }
+        }
+      },
+      '/api/m2/link/context/notify': {
+        post: {
+          tags: ['M2 HIP Linking'],
+          summary: 'Notify CM of new HI types on an already linked care context',
+          responses: { 202: { description: 'Accepted' } }
+        }
+      },
+      '/api/m2/link/sms/notify': {
+        post: {
+          tags: ['M2 HIP Linking'],
+          summary: 'Send deep-link SMS notification to patient',
+          responses: { 202: { description: 'Accepted' } }
+        }
+      },
+      '/api/v3/hip/token/on-generate-token': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback delivering HIP linkToken',
+          responses: { 202: { description: 'Processed' }, 401: { description: 'Missing Bearer token' } }
+        }
+      },
+      '/api/v3/link/on_carecontext': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback confirming HIP-initiated care context link',
+          responses: { 202: { description: 'Processed' } }
+        }
+      },
+      '/api/v3/hip/patient/care-context/discover': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback for user-initiated care context discovery',
+          responses: { 202: { description: 'Discovery answered' } }
+        }
+      },
+      '/api/v3/hip/link/care-context/init': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback initiating user-initiated care context linking',
+          responses: { 202: { description: 'Init answered' } }
+        }
+      },
+      '/api/v3/hip/link/care-context/confirm': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback confirming user-initiated care context linking',
+          responses: { 202: { description: 'Confirm answered' } }
+        }
+      },
+      '/api/v3/consent/request/hip/notify': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback delivering consent GRANTED/REVOKED/EXPIRED notification to HIP',
+          responses: { 202: { description: 'Consent persisted and acknowledged' } }
+        }
+      },
+      '/api/v3/hip/health-information/request': {
+        post: {
+          tags: ['M2 ABDM Callbacks'],
+          summary: 'ABDM callback requesting encrypted FHIR bundle push to HIU dataPushUrl',
+          responses: { 202: { description: 'Acknowledged and encrypted transfer initiated' } }
         }
       }
     }

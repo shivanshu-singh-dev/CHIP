@@ -112,3 +112,60 @@ export function registerChildForGuardian(guardianId, payload) {
     body: JSON.stringify(payload)
   });
 }
+
+// --- M2 HIP & Clinical Records ---
+
+export function getM2Dashboard() {
+  return requestJson('/api/m2/dashboard');
+}
+
+export function getM2Children() {
+  return requestJson('/api/m2/children');
+}
+
+export function getM2CareContexts() {
+  return requestJson('/api/m2/care-contexts');
+}
+
+export function getM2Records() {
+  return requestJson('/api/m2/records');
+}
+
+export function getM2RecordById(id) {
+  return requestJson(`/api/m2/records/${encodeURIComponent(id)}`);
+}
+
+export function createM2Record(payload) {
+  return requestJson('/api/m2/records', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function generateM2LinkToken(payload) {
+  return requestJson('/api/m2/link-token/generate', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function linkM2CareContexts(payload) {
+  return requestJson('/api/m2/link/carecontext', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function notifyM2ContextChange(payload) {
+  return requestJson('/api/m2/link/context/notify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function sendM2SmsNotify(payload) {
+  return requestJson('/api/m2/link/sms/notify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}

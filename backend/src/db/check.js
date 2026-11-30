@@ -9,7 +9,14 @@ const EXPECTED_M1_TABLES = [
   'children',
   'guardian_child_links',
   'consent_records',
-  'abdm_transactions'
+  'abdm_transactions',
+  'care_contexts',
+  'health_records',
+  'hip_link_tokens',
+  'hip_link_requests',
+  'hip_consents',
+  'hip_data_requests',
+  'abdm_callback_deliveries'
 ];
 
 /**

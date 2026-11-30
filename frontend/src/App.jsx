@@ -3,6 +3,7 @@ import * as defaultApi from './api/client.js';
 import EnrolPanel from './components/EnrolPanel.jsx';
 import LoginPanel from './components/LoginPanel.jsx';
 import ProfileAndChildPanel from './components/ProfileAndChildPanel.jsx';
+import M2HipPanel from './components/M2HipPanel.jsx';
 
 function StatusBadge({ state, label }) {
   return <span className={`badge badge-${state}`}>{label}</span>;
@@ -171,6 +172,13 @@ export default function App({ api = defaultApi, fetcher = null }) {
         >
           3. Profile &amp; Child Association
         </button>
+        <button
+          type="button"
+          className={tab === 'm2' ? '' : 'secondary'}
+          onClick={() => setTab('m2')}
+        >
+          4. Health Records &amp; HIP (M2)
+        </button>
       </nav>
 
       {tab === 'enrol' ? (
@@ -182,6 +190,7 @@ export default function App({ api = defaultApi, fetcher = null }) {
       {tab === 'profile' ? (
         <ProfileAndChildPanel api={effectiveApi} activeSession={activeSession} />
       ) : null}
+      {tab === 'm2' ? <M2HipPanel api={effectiveApi} /> : null}
     </main>
   );
 }

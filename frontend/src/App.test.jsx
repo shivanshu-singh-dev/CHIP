@@ -47,6 +47,26 @@ function createMockApi(overrides = {}) {
     syncAbhaProfile: async () => ({ ok: true, status: 200, body: {} }),
     getGuardianSummary: async () => ({ ok: true, status: 200, body: { guardian: null, children: [] } }),
     registerChildForGuardian: async () => ({ ok: true, status: 201, body: {} }),
+    getM2Children: async () => ({ ok: true, status: 200, body: { children: [] } }),
+    getM2CareContexts: async () => ({ ok: true, status: 200, body: { careContexts: [] } }),
+    getM2Records: async () => ({ ok: true, status: 200, body: { records: [] } }),
+    getM2Dashboard: async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        readiness: {
+          hipId: null,
+          hipConfigured: false,
+          callbackConfigured: false,
+          blockers: ['ABDM_HIP_ID is not configured.'],
+          warnings: []
+        },
+        linkTokens: [],
+        linkRequests: [],
+        consents: [],
+        dataRequests: []
+      }
+    }),
     ...overrides
   };
 }
@@ -81,6 +101,12 @@ describe('CHIP M1 Console', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '3. Profile & Child Association' }));
     expect(screen.getByText(/Guardian ABHA is used strictly as the verified/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '4. Health Records & HIP (M2)' }));
+    await waitFor(() => {
+      expect(screen.getByText('M2 — HIP Readiness & Care Context Summary')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/ABDM_HIP_ID is not configured/)).toBeInTheDocument();
   });
 
   test('renders clear failure alert when backend is unreachable', async () => {

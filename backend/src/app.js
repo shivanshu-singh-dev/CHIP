@@ -14,6 +14,12 @@ import { createAbdmFoundation } from './services/abdm/index.js';
 import { createM1EnrolmentService } from './services/m1/enrolmentService.js';
 import { createM1AuthService } from './services/m1/authService.js';
 import { createM1ProfileService } from './services/m1/profileService.js';
+import { createM2RecordRepository } from './services/m2/recordRepository.js';
+import { createM2RecordService } from './services/m2/recordService.js';
+import { createHipRepository } from './services/m2/hipRepository.js';
+import { createHipService } from './services/m2/hipService.js';
+import { createM2Routes } from './routes/m2Routes.js';
+import { createM2CallbackRoutes } from './routes/m2CallbackRoutes.js';
 
 /**
  * Constructs the CHIP Express application with injectable config, DB pool, logger, and M1 services.
@@ -26,6 +32,8 @@ export function createApp({
   enrolmentService = null,
   authService = null,
   profileService = null,
+  m2RecordService = null,
+  m2HipService = null,
   fetchImpl = globalThis.fetch
 } = {}) {
   const app = express();
@@ -58,6 +66,23 @@ export function createApp({
       dbPool,
       logger
     });
+  const m2RecordRepo = createM2RecordRepository(dbPool);
+  const m2HipRepo = createHipRepository(dbPool);
+  const m2Records =
+    m2RecordService ||
+    createM2RecordService({
+      recordRepository: m2RecordRepo,
+      config
+    });
+  const m2Hip =
+    m2HipService ||
+    createHipService({
+      config,
+      abdmFoundation: foundation,
+      hipRepository: m2HipRepo,
+      recordRepository: m2RecordRepo,
+      fetchImpl
+    });
 
   app.use(helmet());
   app.use(
@@ -78,15 +103,20 @@ export function createApp({
   app.use('/api', createM1EnrolRouter({ enrolmentService: m1Enrol }));
   app.use('/api', createM1AuthRouter({ authService: m1Auth }));
   app.use('/api', createM1ProfileRouter({ profileService: m1Profile }));
+  app.use('/api/m2', createM2Routes({ recordService: m2Records, hipService: m2Hip }));
+  app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });
   });
 
   app.use((err, _req, res, _next) => {
-    logger.error('Unhandled Express error', { message: err?.message, code: err?.code });
-    res.status(err?.statusCode || 500).json({
-      error: 'Internal Server Error'
+    const status = err?.statusCode || err?.status || 500;
+    logger.error('Unhandled Express error', { message: err?.message, code: err?.code, status });
+    res.status(status).json({
+      error: status >= 500 && status !== 503 ? 'Internal Server Error' : err?.message || 'Request failed',
+      ...(err?.code ? { code: err.code } : {}),
+      ...(err?.abdmCode ? { abdmCode: err.abdmCode } : {})
     });
   });
 

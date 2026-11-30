@@ -7,7 +7,9 @@ const PLACEHOLDER_SECRETS = new Set([
   '',
   'CHANGE_ME_LOCAL_DB_PASSWORD',
   'YOUR_SANDBOX_CLIENT_ID',
-  'YOUR_SANDBOX_CLIENT_SECRET'
+  'YOUR_SANDBOX_CLIENT_SECRET',
+  'YOUR_SANDBOX_HIP_ID',
+  'YOUR_SANDBOX_HFR_ID'
 ]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +71,16 @@ export function buildConfig(env = process.env) {
       certCacheTtlMs,
       integratorType,
       childAbhaEnabled: String(env.ABDM_CHILD_ABHA_ENABLED || 'false').toLowerCase() === 'true',
-      benefitName: (env.ABDM_BENEFIT_NAME || '').trim()
+      benefitName: (env.ABDM_BENEFIT_NAME || '').trim(),
+      hipId: (env.ABDM_HIP_ID || '').trim(),
+      hipName: (env.ABDM_HIP_NAME || 'CHIP Child Health Sandbox Clinic').trim(),
+      hfrId: (env.ABDM_HFR_ID || '').trim(),
+      bridgeCallbackUrl: (env.ABDM_BRIDGE_CALLBACK_URL || '').trim(),
+      hipConfigured:
+        Boolean((env.ABDM_HIP_ID || '').trim()) &&
+        !PLACEHOLDER_SECRETS.has((env.ABDM_HIP_ID || '').trim()),
+      allowUnverifiedGuardianLinking:
+        String(env.ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING || 'false').toLowerCase() === 'true'
     }
   };
 }

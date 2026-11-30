@@ -73,6 +73,11 @@ Last verified: **2026-11-27**
    - `abdm-m1` (`create-abha-aadhaar-otp.md`, `CRT_ABHA_102`) states that private entities omit the word `"government"` from the facility consent language declarations, whereas government entities show it as written; `enrol/byAadhaar` uses `consent.code: "abha-enrollment"` and `consent.version: "1.4"`.
    - **Resolution:** Consent variant selection remains unfinalised until WombTo18 confirms private vs. government integrator classification.
 
+8. **M2 HIP Onboarding & FHIR Scope (`abdm-m2`, `abdm-fhir`, `ndhm.in#6.5.0`):**
+   - Verified `https://docs.abdm.gov.in/docs/hiecm/v3/milestones/m2/index.md`, `https://docs.abdm.gov.in/docs/hiecm/v3/api/m2/llms.txt`, `https://docs.abdm.gov.in/skills/abdm-m2.tar.gz`, and `https://docs.abdm.gov.in/skills/abdm-fhir/SKILL.md` on 2026-11-30.
+   - Core M2 FHIR scope implements `ImmunizationRecord` (`41000179103`), `WellnessRecord`, and `OPConsultRecord` (`371530004`) against `https://nrces.in/ndhm/fhir/r4/6.5.0/` (`DocumentBundle` + `Composition` + internal `urn:uuid:` references).
+   - Live ABDM M2 sandbox calls require an HFR Facility ID (`ABDM_HIP_ID`) mapped to `clientId` and a public HTTPS callback URL (`ABDM_BRIDGE_CALLBACK_URL`); until WombTo18 provides those, M2 is verified locally via unit/mocked HTTP tests and live PostgreSQL persistence tests.
+
 8. **ABHA Address Creation Response Shape (`enrol/abha-address`):**
    - `08-m1-post-v3-enrollment-enrol-abha-address-create-abha-aadhaar-otp` lists `txnId`, `abhaAddress`, `preferred` in its schema bullet list, whereas its 200 example response and `abdm-m1` skill exit condition show `txnId`, `healthIdNumber`, `preferredAbhaAddress`.
    - **Resolution:** CHIP parses both `preferredAbhaAddress || abhaAddress` and `healthIdNumber || ABHANumber` defensively.

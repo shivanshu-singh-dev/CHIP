@@ -9,7 +9,7 @@
     "migrate": "node src/db/migrate.js",
     "db:check": "node src/db/check.js",
     "test": "node --test tests/*.test.js",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/db/migrate.js && node --check src/db/check.js && node --check src/services/abdm/index.js && node --check src/services/m1/enrolmentService.js && node --check src/services/m1/authService.js && node --check src/services/m1/profileService.js"
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/db/migrate.js && node --check src/db/check.js && node --check src/services/abdm/index.js && node --check src/services/m1/enrolmentService.js && node --check src/services/m1/authService.js && node --check src/services/m1/profileService.js && node --check src/services/fhir/profiles.js && node --check src/services/fhir/bundleBuilders.js && node --check src/services/fhir/bundleValidator.js && node --check src/services/m2/fideliusCrypto.js && node --check src/services/m2/recordRepository.js && node --check src/services/m2/recordService.js && node --check src/services/m2/hipRepository.js && node --check src/services/m2/hipService.js && node --check src/routes/m2Routes.js && node --check src/routes/m2CallbackRoutes.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

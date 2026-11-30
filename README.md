@@ -92,13 +92,19 @@ Copy `.env.example` to `.env` and populate values locally. Never commit `.env` o
 | `ABDM_INTEGRATOR_TYPE` | Integrator class (`unconfirmed`, `private`, `government`) | `unconfirmed` |
 | `ABDM_CHILD_ABHA_ENABLED` | Guard flag for NHA-restricted Child ABHA flows | `false` |
 | `ABDM_BENEFIT_NAME` | Approved NHA benefit name (if applicable) | empty |
+| `ABDM_HIP_ID` | M2 HIP Facility ID (pending WombTo18 HFR onboarding) | `YOUR_SANDBOX_HIP_ID` |
+| `ABDM_HIP_NAME` | M2 HIP facility display name | `CHIP Child Health Sandbox Clinic` |
+| `ABDM_HFR_ID` | M2 HFR Facility ID | `YOUR_SANDBOX_HFR_ID` |
+| `ABDM_BRIDGE_CALLBACK_URL` | Public HTTPS callback URL registered with ABDM bridge | empty |
+| `ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING` | Guard preventing silent use of guardian ABHA as child ABHA | `false` |
 
 ---
 
 ## Database Setup and Migrations
 
 - Bootstrap SQL (database & role creation): [`backend/db/bootstrap.sql`](./backend/db/bootstrap.sql)
-- Initial M1 schema migration: [`backend/src/db/migrations/001_m1_foundation.sql`](./backend/src/db/migrations/001_m1_foundation.sql)
+- M1 schema migration: [`backend/src/db/migrations/001_m1_foundation.sql`](./backend/src/db/migrations/001_m1_foundation.sql)
+- M2 HIP & FHIR schema migration: [`backend/src/db/migrations/002_m2_hip_records.sql`](./backend/src/db/migrations/002_m2_hip_records.sql)
 - Commands:
   - `npm run migrate` — executes pending SQL migrations inside per-file transactions
   - `npm run db:check` — verifies PostgreSQL connection and M1 table presence
