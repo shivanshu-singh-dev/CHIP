@@ -25,7 +25,9 @@ export function buildOpenApiSpec() {
       { name: 'M1 Profile & Child Link', description: 'ABHA profile sync and Guardian-to-Child internal linkage' },
       { name: 'M2 Clinical Records & FHIR', description: 'Care contexts, pediatric clinical records, and NRCeS FHIR R4 v6.5.0 validation' },
       { name: 'M2 HIP Linking', description: 'Link token generation, HIP-initiated linking, context notify, and SMS notify' },
-      { name: 'M2 ABDM Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for linking, discovery, consent, and data flow' }
+      { name: 'M2 ABDM Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for linking, discovery, consent, and data flow' },
+      { name: 'M3 HIU Consent & Data Flow', description: 'Consent request initiation, artefact fetch, health-info request, data-push receiver, and received records' },
+      { name: 'M3 HIU Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for HIU consent and health-information flows' }
     ],
     paths: {
       '/api/health': {
@@ -431,6 +433,92 @@ export function buildOpenApiSpec() {
           tags: ['M2 ABDM Callbacks'],
           summary: 'ABDM callback requesting encrypted FHIR bundle push to HIU dataPushUrl',
           responses: { 202: { description: 'Acknowledged and encrypted transfer initiated' } }
+        }
+      },
+      '/api/m3/readiness': {
+        get: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Check M3 HIU ID, dataPushUrl, and callback readiness',
+          responses: { 200: { description: 'Readiness status with blockers, warnings, purpose codes, and HI types' } }
+        }
+      },
+      '/api/m3/dashboard': {
+        get: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Fetch M3 consent requests, artefacts, health-info requests, and received records',
+          responses: { 200: { description: 'M3 dashboard state' } }
+        }
+      },
+      '/api/m3/consent-requests': {
+        post: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Initiate an ABDM HIU consent request (/api/hiecm/consent/v3/request/init)',
+          responses: { 202: { description: 'Accepted by ABDM; awaiting /api/v3/hiu/consent/request/on-init' } }
+        }
+      },
+      '/api/m3/consent-artefacts/{artefactId}/fetch': {
+        post: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Fetch consent artefact details (/api/hiecm/consent/v3/fetch)',
+          parameters: [{ name: 'artefactId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 202: { description: 'Accepted; awaiting /api/v3/hiu/consent/on-fetch' } }
+        }
+      },
+      '/api/m3/health-information/request': {
+        post: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Request health information using a validated GRANTED consent artefact',
+          responses: { 202: { description: 'Accepted; awaiting /api/v3/hiu/health-information/on-request' } }
+        }
+      },
+      '/api/m3/data-push': {
+        post: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'HIU dataPushUrl endpoint receiving Curve25519+AES-GCM encrypted FHIR bundles directly from HIP',
+          responses: { 202: { description: 'Decrypted, validated, persisted, and receipt notified to ABDM' } }
+        }
+      },
+      '/api/m3/received-records': {
+        get: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'List decrypted and FHIR-validated health records received by CHIP HIU',
+          responses: { 200: { description: 'Received records' } }
+        }
+      },
+      '/api/m3/received-records/{id}': {
+        get: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Inspect a single decrypted received FHIR DocumentBundle',
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Received record with FHIR bundle' }, 404: { description: 'Not found' } }
+        }
+      },
+      '/api/v3/hiu/consent/request/on-init': {
+        post: {
+          tags: ['M3 HIU Callbacks'],
+          summary: 'ABDM callback returning consentRequest.id',
+          responses: { 202: { description: 'Processed' } }
+        }
+      },
+      '/api/v3/hiu/consent/request/notify': {
+        post: {
+          tags: ['M3 HIU Callbacks'],
+          summary: 'ABDM callback delivering GRANTED/DENIED/REVOKED/EXPIRED decision and consentArtefacts',
+          responses: { 202: { description: 'Processed and acknowledged' } }
+        }
+      },
+      '/api/v3/hiu/consent/on-fetch': {
+        post: {
+          tags: ['M3 HIU Callbacks'],
+          summary: 'ABDM callback delivering full consent artefact scope and permissions',
+          responses: { 202: { description: 'Processed' } }
+        }
+      },
+      '/api/v3/hiu/health-information/on-request': {
+        post: {
+          tags: ['M3 HIU Callbacks'],
+          summary: 'ABDM callback returning health-information transactionId',
+          responses: { 202: { description: 'Processed' } }
         }
       }
     }

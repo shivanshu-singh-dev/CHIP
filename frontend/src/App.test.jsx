@@ -67,6 +67,23 @@ function createMockApi(overrides = {}) {
         dataRequests: []
       }
     }),
+    getM3Dashboard: async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        readiness: {
+          hiuId: null,
+          hiuConfigured: false,
+          hiuDataPushUrl: 'http://localhost:4000/api/m3/data-push',
+          blockers: ['ABDM_HIU_ID is not configured.'],
+          warnings: []
+        },
+        consentRequests: [],
+        artefacts: [],
+        dataRequests: [],
+        receivedRecords: []
+      }
+    }),
     ...overrides
   };
 }
@@ -107,6 +124,12 @@ describe('CHIP M1 Console', () => {
       expect(screen.getByText('M2 — HIP Readiness & Care Context Summary')).toBeInTheDocument();
     });
     expect(screen.getByText(/ABDM_HIP_ID is not configured/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '5. Consent & Health Exchange (M3)' }));
+    await waitFor(() => {
+      expect(screen.getByText(/M3 — HIU Readiness/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/ABDM_HIU_ID is not configured/)).toBeInTheDocument();
   });
 
   test('renders clear failure alert when backend is unreachable', async () => {

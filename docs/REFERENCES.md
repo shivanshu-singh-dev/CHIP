@@ -78,6 +78,11 @@ Last verified: **2026-11-27**
    - Core M2 FHIR scope implements `ImmunizationRecord` (`41000179103`), `WellnessRecord`, and `OPConsultRecord` (`371530004`) against `https://nrces.in/ndhm/fhir/r4/6.5.0/` (`DocumentBundle` + `Composition` + internal `urn:uuid:` references).
    - Live ABDM M2 sandbox calls require an HFR Facility ID (`ABDM_HIP_ID`) mapped to `clientId` and a public HTTPS callback URL (`ABDM_BRIDGE_CALLBACK_URL`); until WombTo18 provides those, M2 is verified locally via unit/mocked HTTP tests and live PostgreSQL persistence tests.
 
+9. **M3 HIU Consent & Data Exchange (`abdm-m3`):**
+   - Verified `https://docs.abdm.gov.in/docs/hiecm/v3/api/m3/llms.txt`, `https://docs.abdm.gov.in/skills/abdm-m3.tar.gz`, and all 12 M3 endpoint/callback markdown specs on 2026-11-30.
+   - Implements HIU consent request initiation (`/api/hiecm/consent/v3/request/init`), `GRANTED`/`DENIED`/`REVOKED`/`EXPIRED` notification & acknowledgement (`/api/hiecm/consent/v3/request/hiu/on-notify`), multi-artefact storage, artefact fetch (`/api/hiecm/consent/v3/fetch`), health-information request (`/api/hiecm/data-flow/v3/health-information/request`), separate `dataPushUrl` receipt with Curve25519+HKDF-SHA256+AES-256-GCM decryption & NRCeS FHIR R4 validation, and receipt notification (`/api/hiecm/data-flow/v3/health-information/notify`).
+   - Live ABDM M3 sandbox calls remain pending until WombTo18 provides NHPR/HIU registration (`ABDM_HIU_ID`), sandbox credentials, and a public HTTPS callback/dataPush URL.
+
 8. **ABHA Address Creation Response Shape (`enrol/abha-address`):**
    - `08-m1-post-v3-enrollment-enrol-abha-address-create-abha-aadhaar-otp` lists `txnId`, `abhaAddress`, `preferred` in its schema bullet list, whereas its 200 example response and `abdm-m1` skill exit condition show `txnId`, `healthIdNumber`, `preferredAbhaAddress`.
    - **Resolution:** CHIP parses both `preferredAbhaAddress || abhaAddress` and `healthIdNumber || ABHANumber` defensively.

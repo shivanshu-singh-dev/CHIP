@@ -9,7 +9,8 @@ const PLACEHOLDER_SECRETS = new Set([
   'YOUR_SANDBOX_CLIENT_ID',
   'YOUR_SANDBOX_CLIENT_SECRET',
   'YOUR_SANDBOX_HIP_ID',
-  'YOUR_SANDBOX_HFR_ID'
+  'YOUR_SANDBOX_HFR_ID',
+  'YOUR_SANDBOX_HIU_ID'
 ]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +81,13 @@ export function buildConfig(env = process.env) {
         Boolean((env.ABDM_HIP_ID || '').trim()) &&
         !PLACEHOLDER_SECRETS.has((env.ABDM_HIP_ID || '').trim()),
       allowUnverifiedGuardianLinking:
-        String(env.ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING || 'false').toLowerCase() === 'true'
+        String(env.ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING || 'false').toLowerCase() === 'true',
+      hiuId: (env.ABDM_HIU_ID || '').trim(),
+      hiuName: (env.ABDM_HIU_NAME || 'CHIP Child Health HIU').trim(),
+      hiuDataPushUrl: (env.ABDM_HIU_DATA_PUSH_URL || `http://localhost:${port}/api/m3/data-push`).trim(),
+      hiuConfigured:
+        Boolean((env.ABDM_HIU_ID || '').trim()) &&
+        !PLACEHOLDER_SECRETS.has((env.ABDM_HIU_ID || '').trim())
     }
   };
 }

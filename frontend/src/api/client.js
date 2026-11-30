@@ -169,3 +169,33 @@ export function sendM2SmsNotify(payload) {
     body: JSON.stringify(payload)
   });
 }
+
+// --- M3 HIU Consent & Health Information Exchange ---
+
+export function getM3Dashboard() {
+  return requestJson('/api/m3/dashboard');
+}
+
+export function initiateM3ConsentRequest(payload) {
+  return requestJson('/api/m3/consent-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchM3ConsentArtefact(artefactId) {
+  return requestJson(`/api/m3/consent-artefacts/${encodeURIComponent(artefactId)}/fetch`, {
+    method: 'POST'
+  });
+}
+
+export function requestM3HealthInfo(payload) {
+  return requestJson('/api/m3/health-information/request', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function getM3ReceivedRecordById(id) {
+  return requestJson(`/api/m3/received-records/${encodeURIComponent(id)}`);
+}

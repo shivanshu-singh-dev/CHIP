@@ -4,6 +4,7 @@ import EnrolPanel from './components/EnrolPanel.jsx';
 import LoginPanel from './components/LoginPanel.jsx';
 import ProfileAndChildPanel from './components/ProfileAndChildPanel.jsx';
 import M2HipPanel from './components/M2HipPanel.jsx';
+import M3HiuPanel from './components/M3HiuPanel.jsx';
 
 function StatusBadge({ state, label }) {
   return <span className={`badge badge-${state}`}>{label}</span>;
@@ -179,6 +180,13 @@ export default function App({ api = defaultApi, fetcher = null }) {
         >
           4. Health Records &amp; HIP (M2)
         </button>
+        <button
+          type="button"
+          className={tab === 'm3' ? '' : 'secondary'}
+          onClick={() => setTab('m3')}
+        >
+          5. Consent &amp; Health Exchange (M3)
+        </button>
       </nav>
 
       {tab === 'enrol' ? (
@@ -191,6 +199,7 @@ export default function App({ api = defaultApi, fetcher = null }) {
         <ProfileAndChildPanel api={effectiveApi} activeSession={activeSession} />
       ) : null}
       {tab === 'm2' ? <M2HipPanel api={effectiveApi} /> : null}
+      {tab === 'm3' ? <M3HiuPanel api={effectiveApi} /> : null}
     </main>
   );
 }

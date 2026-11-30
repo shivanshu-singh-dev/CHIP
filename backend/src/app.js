@@ -20,6 +20,10 @@ import { createHipRepository } from './services/m2/hipRepository.js';
 import { createHipService } from './services/m2/hipService.js';
 import { createM2Routes } from './routes/m2Routes.js';
 import { createM2CallbackRoutes } from './routes/m2CallbackRoutes.js';
+import { createHiuRepository } from './services/m3/hiuRepository.js';
+import { createHiuService } from './services/m3/hiuService.js';
+import { createM3Routes } from './routes/m3Routes.js';
+import { createM3CallbackRoutes } from './routes/m3CallbackRoutes.js';
 
 /**
  * Constructs the CHIP Express application with injectable config, DB pool, logger, and M1 services.
@@ -34,6 +38,7 @@ export function createApp({
   profileService = null,
   m2RecordService = null,
   m2HipService = null,
+  m3HiuService = null,
   fetchImpl = globalThis.fetch
 } = {}) {
   const app = express();
@@ -83,6 +88,15 @@ export function createApp({
       recordRepository: m2RecordRepo,
       fetchImpl
     });
+  const m3HiuRepo = createHiuRepository(dbPool);
+  const m3Hiu =
+    m3HiuService ||
+    createHiuService({
+      config,
+      abdmFoundation: foundation,
+      hiuRepository: m3HiuRepo,
+      recordRepository: m2RecordRepo
+    });
 
   app.use(helmet());
   app.use(
@@ -105,6 +119,8 @@ export function createApp({
   app.use('/api', createM1ProfileRouter({ profileService: m1Profile }));
   app.use('/api/m2', createM2Routes({ recordService: m2Records, hipService: m2Hip }));
   app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip }));
+  app.use('/api/m3', createM3Routes({ hiuService: m3Hiu }));
+  app.use('/api', createM3CallbackRoutes({ config, hipRepository: m2HipRepo, hiuService: m3Hiu }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

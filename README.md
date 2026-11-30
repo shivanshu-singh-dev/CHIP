@@ -97,6 +97,9 @@ Copy `.env.example` to `.env` and populate values locally. Never commit `.env` o
 | `ABDM_HFR_ID` | M2 HFR Facility ID | `YOUR_SANDBOX_HFR_ID` |
 | `ABDM_BRIDGE_CALLBACK_URL` | Public HTTPS callback URL registered with ABDM bridge | empty |
 | `ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING` | Guard preventing silent use of guardian ABHA as child ABHA | `false` |
+| `ABDM_HIU_ID` | M3 HIU Identifier (pending WombTo18 NHPR onboarding) | `YOUR_SANDBOX_HIU_ID` |
+| `ABDM_HIU_NAME` | M3 HIU display name | `CHIP Child Health HIU` |
+| `ABDM_HIU_DATA_PUSH_URL` | HIU `dataPushUrl` endpoint for encrypted FHIR receipt | `http://localhost:4000/api/m3/data-push` |
 
 ---
 
@@ -105,6 +108,7 @@ Copy `.env.example` to `.env` and populate values locally. Never commit `.env` o
 - Bootstrap SQL (database & role creation): [`backend/db/bootstrap.sql`](./backend/db/bootstrap.sql)
 - M1 schema migration: [`backend/src/db/migrations/001_m1_foundation.sql`](./backend/src/db/migrations/001_m1_foundation.sql)
 - M2 HIP & FHIR schema migration: [`backend/src/db/migrations/002_m2_hip_records.sql`](./backend/src/db/migrations/002_m2_hip_records.sql)
+- M3 HIU Consent & Data Flow migration: [`backend/src/db/migrations/003_m3_hiu_consent.sql`](./backend/src/db/migrations/003_m3_hiu_consent.sql)
 - Commands:
   - `npm run migrate` — executes pending SQL migrations inside per-file transactions
   - `npm run db:check` — verifies PostgreSQL connection and M1 table presence

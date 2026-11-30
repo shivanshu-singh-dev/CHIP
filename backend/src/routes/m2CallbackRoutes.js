@@ -63,7 +63,7 @@ export function createM2CallbackRoutes({ config, hipRepository, hipService }) {
     return next();
   }
 
-  router.use(verifyAndCheckIdempotency);
+  router.use('/v3', verifyAndCheckIdempotency);
 
   async function recordProcessed(req) {
     await hipRepository.recordCallbackDelivery({

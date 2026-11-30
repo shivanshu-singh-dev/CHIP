@@ -16,7 +16,11 @@ const EXPECTED_M1_TABLES = [
   'hip_link_requests',
   'hip_consents',
   'hip_data_requests',
-  'abdm_callback_deliveries'
+  'abdm_callback_deliveries',
+  'hiu_consent_requests',
+  'hiu_consent_artefacts',
+  'hiu_data_requests',
+  'hiu_received_records'
 ];
 
 /**

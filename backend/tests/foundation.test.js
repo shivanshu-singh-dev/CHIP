@@ -115,7 +115,11 @@ test('001_m1_foundation.sql exists and runMigrations tracks applied files transa
   };
 
   const summary = await runMigrations(mockPool);
-  assert.deepEqual(summary.appliedNow, ['001_m1_foundation.sql', '002_m2_hip_records.sql']);
+  assert.deepEqual(summary.appliedNow, [
+    '001_m1_foundation.sql',
+    '002_m2_hip_records.sql',
+    '003_m3_hiu_consent.sql'
+  ]);
   assert.ok(queries.some((q) => q === 'BEGIN'));
   assert.ok(queries.some((q) => q === 'COMMIT'));
 });
