@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { AbdmApiError } from '../services/abdm/errorNormalizer.js';
+import { requireUuidParam } from '../utils/validation.js';
 
 function handleRouteError(res, err, next) {
   if (err instanceof AbdmApiError) {
@@ -26,7 +27,7 @@ export function createM1ProfileRouter({ profileService }) {
     }
   });
 
-  router.get('/m1/guardians/:guardianId', async (req, res, next) => {
+  router.get('/m1/guardians/:guardianId', requireUuidParam('guardianId'), async (req, res, next) => {
     try {
       const result = await profileService.getGuardianSummary({
         guardianId: req.params.guardianId
@@ -37,7 +38,7 @@ export function createM1ProfileRouter({ profileService }) {
     }
   });
 
-  router.post('/m1/guardians/:guardianId/children', async (req, res, next) => {
+  router.post('/m1/guardians/:guardianId/children', requireUuidParam('guardianId'), async (req, res, next) => {
     try {
       const result = await profileService.registerChildForGuardian({
         guardianId: req.params.guardianId,

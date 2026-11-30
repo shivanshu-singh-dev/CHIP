@@ -70,6 +70,18 @@ test('M3 routes enforce HIU readiness blockers and callback Bearer / X-HIU-ID ch
       body: JSON.stringify({ notification: { consentRequestId: 'cr1', status: 'GRANTED' } })
     });
     assert.equal(wrongHiu.status, 403);
+
+    // Data-push without keyMaterial.nonce must be rejected with 400
+    const missingNoncePush = await fetch(`${srv2.baseUrl}/api/m3/data-push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactionId: 'txn-missing-nonce',
+        entries: [{ content: 'abc', careContextReference: 'cc-1' }],
+        keyMaterial: { dhPublicKey: { keyValue: 'abc' } }
+      })
+    });
+    assert.equal(missingNoncePush.status, 400);
   } finally {
     await srv2.close();
   }

@@ -10,7 +10,8 @@ const PLACEHOLDER_SECRETS = new Set([
   'YOUR_SANDBOX_CLIENT_SECRET',
   'YOUR_SANDBOX_HIP_ID',
   'YOUR_SANDBOX_HFR_ID',
-  'YOUR_SANDBOX_HIU_ID'
+  'YOUR_SANDBOX_HIU_ID',
+  'YOUR_SANDBOX_BRIDGE_ID'
 ]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -87,7 +88,12 @@ export function buildConfig(env = process.env) {
       hiuDataPushUrl: (env.ABDM_HIU_DATA_PUSH_URL || `http://localhost:${port}/api/m3/data-push`).trim(),
       hiuConfigured:
         Boolean((env.ABDM_HIU_ID || '').trim()) &&
-        !PLACEHOLDER_SECRETS.has((env.ABDM_HIU_ID || '').trim())
+        !PLACEHOLDER_SECRETS.has((env.ABDM_HIU_ID || '').trim()),
+      nhprBaseUrl: (env.ABDM_NHPR_BASE_URL || 'https://apihspsbx.abdm.gov.in/v4/int').trim(),
+      bridgeId: (env.ABDM_BRIDGE_ID || '').trim(),
+      bridgeConfigured:
+        Boolean((env.ABDM_BRIDGE_ID || '').trim()) &&
+        !PLACEHOLDER_SECRETS.has((env.ABDM_BRIDGE_ID || '').trim())
     }
   };
 }

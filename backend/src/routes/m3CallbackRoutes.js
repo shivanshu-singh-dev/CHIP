@@ -16,7 +16,7 @@ export function createM3CallbackRoutes({ config, hipRepository, hiuService }) {
     const authHeader = req.get('authorization') || '';
     const hasBearer = authHeader.toLowerCase().startsWith('bearer ') && authHeader.length > 7;
     const hiuIdHeader = req.get('x-hiu-id') || '';
-    const requestId = req.body?.response?.requestId || req.get('request-id') || req.body?.notification?.consentRequestId || null;
+    const requestId = req.body?.response?.requestId || req.get('request-id') || null;
     const headerSummary = summarizeHeaders(req.headers);
 
     if (!hasBearer) {

@@ -84,6 +84,25 @@ function createMockApi(overrides = {}) {
         receivedRecords: []
       }
     }),
+    getM4Dashboard: async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        readiness: {
+          nhprBaseUrl: 'https://apihspsbx.abdm.gov.in/v4/int',
+          bridgeId: null,
+          bridgeConfigured: false,
+          credentialsConfigured: false,
+          blockers: ['ABDM_CLIENT_ID / ABDM_CLIENT_SECRET are not configured.'],
+          warnings: []
+        },
+        authSessions: [],
+        professionals: [],
+        facilities: [],
+        profFacilityLinks: [],
+        bridgeLinks: []
+      }
+    }),
     ...overrides
   };
 }
@@ -130,6 +149,12 @@ describe('CHIP M1 Console', () => {
       expect(screen.getByText(/M3 — HIU Readiness/)).toBeInTheDocument();
     });
     expect(screen.getByText(/ABDM_HIU_ID is not configured/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '6. HPR & HFR Registries (M4)' }));
+    await waitFor(() => {
+      expect(screen.getByText(/M4 — HPR & HFR Registry Readiness/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/ABDM_CLIENT_ID \/ ABDM_CLIENT_SECRET are not configured/)).toBeInTheDocument();
   });
 
   test('renders clear failure alert when backend is unreachable', async () => {

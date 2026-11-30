@@ -1,4 +1,5 @@
 import express from 'express';
+import { isValidUuid, requireUuidParam } from '../utils/validation.js';
 
 export function createM3Routes({ hiuService }) {
   const router = express.Router();
@@ -27,7 +28,11 @@ export function createM3Routes({ hiuService }) {
 
   router.post('/consent-artefacts/:artefactId/fetch', async (req, res, next) => {
     try {
-      const result = await hiuService.fetchConsentArtefact({ artefactId: req.params.artefactId });
+      const artefactId = String(req.params.artefactId || '').trim();
+      if (!artefactId || artefactId.length > 128) {
+        return res.status(400).json({ error: 'Invalid artefactId parameter.' });
+      }
+      const result = await hiuService.fetchConsentArtefact({ artefactId });
       res.status(202).json(result);
     } catch (err) {
       next(err);
@@ -45,6 +50,9 @@ export function createM3Routes({ hiuService }) {
 
   router.get('/received-records', async (req, res, next) => {
     try {
+      if (req.query.childId && !isValidUuid(req.query.childId)) {
+        return res.status(400).json({ error: 'Invalid childId query parameter: must be a valid UUID.' });
+      }
       const records = await hiuService.listReceivedRecords({
         childId: req.query.childId,
         transactionId: req.query.transactionId
@@ -55,7 +63,7 @@ export function createM3Routes({ hiuService }) {
     }
   });
 
-  router.get('/received-records/:id', async (req, res, next) => {
+  router.get('/received-records/:id', requireUuidParam('id'), async (req, res, next) => {
     try {
       const record = await hiuService.getReceivedRecord(req.params.id);
       res.json({ record });

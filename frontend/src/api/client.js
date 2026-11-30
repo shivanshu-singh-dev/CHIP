@@ -199,3 +199,39 @@ export function requestM3HealthInfo(payload) {
 export function getM3ReceivedRecordById(id) {
   return requestJson(`/api/m3/received-records/${encodeURIComponent(id)}`);
 }
+
+// --- M4 HPR & HFR Registries ---
+
+export function getM4Dashboard() {
+  return requestJson('/api/m4/dashboard');
+}
+
+export function generateM4AadhaarLink() {
+  return requestJson('/api/m4/hpr/aadhaar/link', { method: 'POST' });
+}
+
+export function loginM4HprPassword(payload) {
+  return requestJson('/api/m4/hpr/auth/password', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function lookupM4Professional({ hprId, mobile }) {
+  const qs = hprId ? `hprId=${encodeURIComponent(hprId)}` : `mobile=${encodeURIComponent(mobile)}`;
+  return requestJson(`/api/m4/hpr/lookup?${qs}`);
+}
+
+export function searchM4Facilities(payload) {
+  return requestJson('/api/m4/hfr/search', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function linkM4FacilityBridges(payload) {
+  return requestJson('/api/m4/hfr/bridge-links', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}

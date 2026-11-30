@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_PATTERN =
-  /^(authorization|x-token|t-token|r-token|clientsecret|client_secret|password|aadhaar|otp|otpvalue|token|refreshtoken|accesstoken|database_url|databaseurl|secret)$/i;
+  /^(authorization|x-token|t-token|r-token|clientsecret|client_secret|password|aadhaar|otp|otpvalue|token|refreshtoken|accesstoken|database_url|databaseurl|secret|hpr_token|hprtoken|ephemeral_private_key_pem|ephemeralprivatekeypem|nonce|hprid_auth|x-hprid-auth|privatekey|private_key)$/i;
 
 const CONNECTION_STRING_PATTERN = /(postgres(?:ql)?:\/\/[^:\s/]+:)([^@\s]+)(@)/gi;
 

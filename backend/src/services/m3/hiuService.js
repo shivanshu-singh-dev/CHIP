@@ -518,8 +518,16 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
 
     async handleDataPush(body) {
       const { transactionId, entries = [], keyMaterial = {} } = body || {};
-      if (!transactionId || !Array.isArray(entries) || entries.length === 0 || !keyMaterial.dhPublicKey?.keyValue) {
-        const err = new Error('transactionId, entries, and keyMaterial.dhPublicKey.keyValue are required.');
+      if (
+        !transactionId ||
+        !Array.isArray(entries) ||
+        entries.length === 0 ||
+        !keyMaterial.dhPublicKey?.keyValue ||
+        !keyMaterial.nonce
+      ) {
+        const err = new Error(
+          'transactionId, entries, keyMaterial.dhPublicKey.keyValue, and keyMaterial.nonce are required.'
+        );
         err.status = 400;
         throw err;
       }

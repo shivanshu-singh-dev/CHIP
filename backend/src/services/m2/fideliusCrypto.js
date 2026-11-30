@@ -129,7 +129,13 @@ export function decryptHealthInformation({
     crypto.hkdfSync('sha256', sharedSecret, salt, Buffer.alloc(0), 32)
   );
 
+  if (!encryptedContentBase64 || typeof encryptedContentBase64 !== 'string') {
+    throw new Error('Encrypted payload must be a non-empty base64 string.');
+  }
   const combined = Buffer.from(encryptedContentBase64, 'base64');
+  if (combined.length < 16) {
+    throw new Error('Invalid encrypted payload: shorter than 16-byte GCM authentication tag.');
+  }
   const authTag = combined.subarray(combined.length - 16);
   const ciphertext = combined.subarray(0, combined.length - 16);
 

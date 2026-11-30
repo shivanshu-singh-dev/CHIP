@@ -27,7 +27,8 @@ export function buildOpenApiSpec() {
       { name: 'M2 HIP Linking', description: 'Link token generation, HIP-initiated linking, context notify, and SMS notify' },
       { name: 'M2 ABDM Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for linking, discovery, consent, and data flow' },
       { name: 'M3 HIU Consent & Data Flow', description: 'Consent request initiation, artefact fetch, health-info request, data-push receiver, and received records' },
-      { name: 'M3 HIU Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for HIU consent and health-information flows' }
+      { name: 'M3 HIU Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for HIU consent and health-information flows' },
+      { name: 'M4 HPR & HFR Registries', description: 'HP-ID Aadhaar link/auth, HPR registration/lookup, HFR 4-step onboarding/search, and Facility-to-Bridge linkage' }
     ],
     paths: {
       '/api/health': {
@@ -519,6 +520,122 @@ export function buildOpenApiSpec() {
           tags: ['M3 HIU Callbacks'],
           summary: 'ABDM callback returning health-information transactionId',
           responses: { 202: { description: 'Processed' } }
+        }
+      },
+      '/api/m4/readiness': {
+        get: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Check M4 NHPR credentials and Bridge ID readiness',
+          responses: { 200: { description: 'M4 readiness status' } }
+        }
+      },
+      '/api/m4/dashboard': {
+        get: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Fetch M4 HPR auth sessions, professionals, HFR facilities, and Bridge links',
+          responses: { 200: { description: 'M4 dashboard state' } }
+        }
+      },
+      '/api/m4/hpr/aadhaar/link': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Generate 5-minute external Aadhaar authentication redirect URL (/aadhaar/generateLink)',
+          responses: { 200: { description: 'Returns txnId and redirectUrl' } }
+        }
+      },
+      '/api/m4/hpr/aadhaar/status': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Poll external Aadhaar authentication completion (/aadhaar/isAuthenticated)',
+          responses: { 200: { description: 'Boolean authenticated state' }, 410: { description: '5-minute redirect link expired' } }
+        }
+      },
+      '/api/m4/hpr/aadhaar/verify': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Verify Aadhaar session and check if HP-ID already exists',
+          responses: { 200: { description: 'KYC profile and HP-ID existence status' } }
+        }
+      },
+      '/api/m4/hpr/hpid/create': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Verify mobile via PKCS1 and create 14-digit HP-ID',
+          responses: { 201: { description: 'HP-ID created and hprToken stored server-side' } }
+        }
+      },
+      '/api/m4/hpr/auth/password': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Returning professional login via HP-ID and password',
+          responses: { 200: { description: 'Authenticated; hprToken stored server-side' } }
+        }
+      },
+      '/api/m4/hpr/professionals': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Register HPR professional profile (Doctor/Nurse/Pharmacist)',
+          responses: { 201: { description: 'Professional registered and persisted' } }
+        }
+      },
+      '/api/m4/hpr/lookup': {
+        get: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Lookup registered professional by 14-digit HP-ID or mobile number',
+          parameters: [
+            { name: 'hprId', in: 'query', schema: { type: 'string' } },
+            { name: 'mobile', in: 'query', schema: { type: 'string' } }
+          ],
+          responses: { 200: { description: 'Lookup result' } }
+        }
+      },
+      '/api/m4/hfr/search': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Search HFR facilities (/FacilityManagement/v1.5/facility/search)',
+          responses: { 200: { description: 'Matching facilities' } }
+        }
+      },
+      '/api/m4/hfr/facilities/basic': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'HFR onboarding step 1: basic facility info (returns trackingId)',
+          responses: { 201: { description: 'Draft facility created' } }
+        }
+      },
+      '/api/m4/hfr/facilities/additional': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'HFR onboarding step 2: additional info & linked program IDs',
+          responses: { 200: { description: 'Additional info saved' } }
+        }
+      },
+      '/api/m4/hfr/facilities/detailed': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'HFR onboarding step 3: specialities & infrastructure',
+          responses: { 200: { description: 'Detailed info saved' } }
+        }
+      },
+      '/api/m4/hfr/facilities/submit': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'HFR onboarding step 4: submit facility out of Draft status',
+          responses: { 200: { description: 'Facility submitted' } }
+        }
+      },
+      '/api/m4/hfr/professional-links': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Associate a registered HPR professional with a registered HFR facility',
+          responses: { 201: { description: 'Workplace association created' } }
+        }
+      },
+      '/api/m4/hfr/bridge-links': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Link a submitted Facility ID (IN...) to HIP/HIU Bridges (/v1/bridges/MutipleHRPAddUpdateServices)',
+          responses: { 200: { description: 'Bridge services linked' } }
         }
       }
     }

@@ -1,4 +1,5 @@
 import express from 'express';
+import { isValidUuid, requireUuidParam } from '../utils/validation.js';
 
 export function createM2Routes({ recordService, hipService }) {
   const router = express.Router();
@@ -29,6 +30,9 @@ export function createM2Routes({ recordService, hipService }) {
 
   router.get('/care-contexts', async (req, res, next) => {
     try {
+      if (req.query.childId && !isValidUuid(req.query.childId)) {
+        return res.status(400).json({ error: 'Invalid childId query parameter: must be a valid UUID.' });
+      }
       const careContexts = await recordService.listCareContexts({
         childId: req.query.childId,
         linkStatus: req.query.linkStatus
@@ -41,6 +45,12 @@ export function createM2Routes({ recordService, hipService }) {
 
   router.get('/records', async (req, res, next) => {
     try {
+      if (req.query.childId && !isValidUuid(req.query.childId)) {
+        return res.status(400).json({ error: 'Invalid childId query parameter: must be a valid UUID.' });
+      }
+      if (req.query.careContextId && !isValidUuid(req.query.careContextId)) {
+        return res.status(400).json({ error: 'Invalid careContextId query parameter: must be a valid UUID.' });
+      }
       const records = await recordService.listHealthRecords({
         childId: req.query.childId,
         careContextId: req.query.careContextId
@@ -51,7 +61,7 @@ export function createM2Routes({ recordService, hipService }) {
     }
   });
 
-  router.get('/records/:id', async (req, res, next) => {
+  router.get('/records/:id', requireUuidParam('id'), async (req, res, next) => {
     try {
       const record = await recordService.getHealthRecord(req.params.id);
       res.json({ record });

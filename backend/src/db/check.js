@@ -20,7 +20,12 @@ const EXPECTED_M1_TABLES = [
   'hiu_consent_requests',
   'hiu_consent_artefacts',
   'hiu_data_requests',
-  'hiu_received_records'
+  'hiu_received_records',
+  'hpr_auth_sessions',
+  'hpr_professionals',
+  'hfr_facilities',
+  'professional_facility_links',
+  'facility_bridge_links'
 ];
 
 /**

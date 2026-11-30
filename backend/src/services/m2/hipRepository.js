@@ -27,15 +27,16 @@ export function createHipRepository(pool) {
 
     async findRecentRefusedLinkToken({ abhaAddress, hipId, windowSeconds = 90 }) {
       assertPool();
+      const safeWindow = Math.max(1, Math.min(Number.parseInt(windowSeconds, 10) || 90, 3600));
       const res = await pool.query(
         `SELECT * FROM hip_link_tokens
          WHERE abha_address = $1
            AND hip_id = $2
            AND status = 'refused'
-           AND created_at >= NOW() - ($3 || ' seconds')::interval
+           AND created_at >= NOW() - make_interval(secs => $3)
          ORDER BY created_at DESC
          LIMIT 1`,
-        [abhaAddress, hipId, String(windowSeconds)]
+        [abhaAddress, hipId, safeWindow]
       );
       return res.rows[0] || null;
     },

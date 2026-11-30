@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { encryptHealthInformation } from './fideliusCrypto.js';
+import { validateDataPushUrl } from '../../utils/validation.js';
 
 function sanitizeAbhaNumberForV3(abhaNumber) {
   const digits = String(abhaNumber || '').replace(/\D/g, '');
@@ -61,7 +62,8 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
     }
     if (
       abhaAddress &&
-      child.abha_address !== abhaAddress &&
+      child.guardian_abha_address &&
+      child.guardian_abha_address.toLowerCase() === abhaAddress.toLowerCase() &&
       !config.abdm.allowUnverifiedGuardianLinking
     ) {
       const err = new Error(
@@ -517,7 +519,7 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
                 hiType,
                 count: items.length
               })),
-              matchedBy: [contexts[0].child_abha_address ? 'ABHA' : 'MOBILE']
+              matchedBy: [contexts[0].child_abha_number ? 'ABHA' : 'MOBILE']
             }
           : {
               error: { code: 'ABDM-1001', message: 'No matching unlinked care contexts found.' }
@@ -702,6 +704,8 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         throw err;
       }
 
+      const safeDataPushUrl = validateDataPushUrl(hiRequest.dataPushUrl, config.nodeEnv);
+
       const consent = await hipRepository.getConsentById(consentId);
       if (!consent || consent.status !== 'GRANTED') {
         const err = new Error(`Consent ${consentId} is not GRANTED or not found.`);
@@ -709,13 +713,43 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         throw err;
       }
 
+      if (consent.data_erase_at && new Date(consent.data_erase_at).getTime() <= Date.now()) {
+        const err = new Error(`Consent ${consentId} has expired (dataEraseAt elapsed).`);
+        err.status = 403;
+        err.code = 'CONSENT_EXPIRED';
+        throw err;
+      }
+
+      const reqFrom = hiRequest.dateRange?.from || consent.date_from;
+      const reqTo = hiRequest.dateRange?.to || consent.date_to;
+      if (
+        consent.date_from &&
+        reqFrom &&
+        new Date(reqFrom).getTime() < new Date(consent.date_from).getTime()
+      ) {
+        const err = new Error('Requested dateRange.from precedes consented dateFrom.');
+        err.status = 400;
+        err.code = 'OUTSIDE_CONSENT_DATE_RANGE';
+        throw err;
+      }
+      if (
+        consent.date_to &&
+        reqTo &&
+        new Date(reqTo).getTime() > new Date(consent.date_to).getTime()
+      ) {
+        const err = new Error('Requested dateRange.to exceeds consented dateTo.');
+        err.status = 400;
+        err.code = 'OUTSIDE_CONSENT_DATE_RANGE';
+        throw err;
+      }
+
       await hipRepository.createDataRequest({
         transactionId,
         requestId: inboundRequestId || crypto.randomUUID(),
         consentId,
-        dataPushUrl: hiRequest.dataPushUrl,
-        dateFrom: hiRequest.dateRange?.from || consent.date_from,
-        dateTo: hiRequest.dateRange?.to || consent.date_to,
+        dataPushUrl: safeDataPushUrl,
+        dateFrom: reqFrom,
+        dateTo: reqTo,
         hiuKeyMaterial: hiRequest.keyMaterial
       });
 
@@ -743,37 +777,72 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         }).catch(() => null);
       }
 
-      // Fetch FHIR bundles for consented care contexts
+      // Fetch FHIR bundles for consented care contexts, enforcing permitted hiTypes & date range
       const careContextRefs = Array.isArray(consent.care_context_refs) ? consent.care_context_refs : [];
-      const records = await recordRepository.getHealthRecordsForTransfer({
+      const permittedHiTypes = Array.isArray(consent.hi_types) && consent.hi_types.length > 0
+        ? new Set(consent.hi_types)
+        : null;
+      const fetchedRecords = await recordRepository.getHealthRecordsForTransfer({
         careContextRefs,
-        dateFrom: hiRequest.dateRange?.from || consent.date_from,
-        dateTo: hiRequest.dateRange?.to || consent.date_to
+        dateFrom: reqFrom,
+        dateTo: reqTo
       });
+      const records = permittedHiTypes
+        ? fetchedRecords.filter((rec) => permittedHiTypes.has(rec.hi_type))
+        : fetchedRecords;
 
       let encryptedTransferPayload = null;
+      const encryptedTransferPayloads = [];
       const statusResponses = [];
 
       if (records.length > 0) {
         const hiuPub = hiRequest.keyMaterial?.dhPublicKey?.keyValue;
         const hiuNonce = hiRequest.keyMaterial?.nonce;
-        const entries = [];
-        let transferKeyMaterial = null;
+        let allPagesPushed = true;
 
-        for (const rec of records) {
+        // Encrypt & push one page per record so each entry has a matching fresh keyMaterial without GCM nonce reuse
+        for (let pageIdx = 0; pageIdx < records.length; pageIdx += 1) {
+          const rec = records[pageIdx];
           const enc = encryptHealthInformation({
             plaintext: JSON.stringify(rec.fhir_bundle),
             hiuPublicKeyBase64: hiuPub,
             hiuNonceBase64: hiuNonce,
             expiry: hiRequest.keyMaterial?.dhPublicKey?.expiry
           });
-          transferKeyMaterial = enc.keyMaterial;
-          entries.push({
-            content: enc.encryptedContent,
-            media: 'application/fhir+json',
-            checksum: enc.checksum,
-            careContextReference: rec.care_context_reference
-          });
+          const pagePayload = {
+            pageNumber: pageIdx,
+            pageCount: records.length,
+            transactionId,
+            entries: [
+              {
+                content: enc.encryptedContent,
+                media: 'application/fhir+json',
+                checksum: enc.checksum,
+                careContextReference: rec.care_context_reference
+              }
+            ],
+            keyMaterial: enc.keyMaterial
+          };
+          encryptedTransferPayloads.push(pagePayload);
+          if (!encryptedTransferPayload) {
+            encryptedTransferPayload = pagePayload;
+          }
+
+          let pageOk = false;
+          try {
+            const pushRes = await fetchImpl(safeDataPushUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(pagePayload)
+            });
+            pageOk = pushRes.ok;
+          } catch {
+            pageOk = false;
+          }
+          if (!pageOk) {
+            allPagesPushed = false;
+          }
+
           statusResponses.push({
             careContextReference: rec.care_context_reference,
             hiStatus: 'DELIVERED',
@@ -781,30 +850,9 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
           });
         }
 
-        encryptedTransferPayload = {
-          pageNumber: 0,
-          pageCount: 1,
-          transactionId,
-          entries,
-          keyMaterial: transferKeyMaterial
-        };
-
-        // Push to HIU dataPushUrl (never block on unreachable test URLs in local mode unless reachable)
-        let pushed = false;
-        try {
-          const pushRes = await fetchImpl(hiRequest.dataPushUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(encryptedTransferPayload)
-          });
-          pushed = pushRes.ok;
-        } catch {
-          pushed = false;
-        }
-
         await hipRepository.updateDataRequestStatus({
           transactionId,
-          status: pushed ? 'transferred' : 'acknowledged',
+          status: allPagesPushed ? 'transferred' : 'acknowledged',
           careContextStatuses: statusResponses
         });
 
@@ -818,7 +866,7 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
                 doneAt: new Date().toISOString(),
                 notifier: { type: 'HIP', id: config.abdm.hipId },
                 statusNotification: {
-                  sessionStatus: pushed ? 'TRANSFERRED' : 'FAILED',
+                  sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
                   hipId: config.abdm.hipId,
                   statusResponses
                 }
@@ -834,7 +882,8 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         transactionId,
         recordCount: records.length,
         onRequestBody,
-        encryptedTransferPayload
+        encryptedTransferPayload,
+        encryptedTransferPayloads
       };
     }
   };

@@ -24,6 +24,10 @@ import { createHiuRepository } from './services/m3/hiuRepository.js';
 import { createHiuService } from './services/m3/hiuService.js';
 import { createM3Routes } from './routes/m3Routes.js';
 import { createM3CallbackRoutes } from './routes/m3CallbackRoutes.js';
+import { createRegistryRepository } from './services/m4/registryRepository.js';
+import { createHprService } from './services/m4/hprService.js';
+import { createHfrService } from './services/m4/hfrService.js';
+import { createM4Routes } from './routes/m4Routes.js';
 
 /**
  * Constructs the CHIP Express application with injectable config, DB pool, logger, and M1 services.
@@ -39,6 +43,8 @@ export function createApp({
   m2RecordService = null,
   m2HipService = null,
   m3HiuService = null,
+  m4HprService = null,
+  m4HfrService = null,
   fetchImpl = globalThis.fetch
 } = {}) {
   const app = express();
@@ -97,6 +103,21 @@ export function createApp({
       hiuRepository: m3HiuRepo,
       recordRepository: m2RecordRepo
     });
+  const m4Repo = createRegistryRepository(dbPool);
+  const m4Hpr =
+    m4HprService ||
+    createHprService({
+      config,
+      abdmFoundation: foundation,
+      registryRepository: m4Repo
+    });
+  const m4Hfr =
+    m4HfrService ||
+    createHfrService({
+      config,
+      abdmFoundation: foundation,
+      registryRepository: m4Repo
+    });
 
   app.use(helmet());
   app.use(
@@ -121,6 +142,7 @@ export function createApp({
   app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip }));
   app.use('/api/m3', createM3Routes({ hiuService: m3Hiu }));
   app.use('/api', createM3CallbackRoutes({ config, hipRepository: m2HipRepo, hiuService: m3Hiu }));
+  app.use('/api/m4', createM4Routes({ hprService: m4Hpr, hfrService: m4Hfr }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

@@ -2,7 +2,7 @@
 
 This document tracks the authoritative references, observed versions, and source conflict resolutions used across **CHIP**. Update this file whenever documentation versions, external URLs, or project requirements change.
 
-Last verified: **2026-11-27**
+Last verified: **2026-11-30**
 
 ---
 
@@ -83,6 +83,12 @@ Last verified: **2026-11-27**
    - Implements HIU consent request initiation (`/api/hiecm/consent/v3/request/init`), `GRANTED`/`DENIED`/`REVOKED`/`EXPIRED` notification & acknowledgement (`/api/hiecm/consent/v3/request/hiu/on-notify`), multi-artefact storage, artefact fetch (`/api/hiecm/consent/v3/fetch`), health-information request (`/api/hiecm/data-flow/v3/health-information/request`), separate `dataPushUrl` receipt with Curve25519+HKDF-SHA256+AES-256-GCM decryption & NRCeS FHIR R4 validation, and receipt notification (`/api/hiecm/data-flow/v3/health-information/notify`).
    - Live ABDM M3 sandbox calls remain pending until WombTo18 provides NHPR/HIU registration (`ABDM_HIU_ID`), sandbox credentials, and a public HTTPS callback/dataPush URL.
 
-8. **ABHA Address Creation Response Shape (`enrol/abha-address`):**
+10. **M4 HPR & HFR Registry Integration (`abdm-m4`, NHPR `/v4/int`):**
+   - Verified `https://docs.abdm.gov.in/docs/hiecm/v3/milestones/m4/index.md`, `https://docs.abdm.gov.in/docs/hiecm/v3/api/m4/llms.txt`, and `https://docs.abdm.gov.in/skills/abdm-m4.tar.gz` on 2026-11-30.
+   - Implements HP-ID external Aadhaar link redirect (5-min TTL, bare-boolean `/aadhaar/isAuthenticated` check), `RSA/ECB/PKCS1Padding` mobile encryption (`/api/v1/auth/cert`), returning password login, HPR registration & lookup (`Doctor`, `Nurse`, `Pharmacist`), 4-step HFR facility onboarding (`basic` → `additional` → `detailed` → `submit`), professional-facility association, and Facility-to-Bridge linkage (`/v1/bridges/MutipleHRPAddUpdateServices`).
+   - Note: `abdm-m4/references/test-matrix.md` references `v15SearchFacilitiesFuzzyPost` with no matching path; CHIP uses documented `POST /FacilityManagement/v1.5/facility/search` and `POST /v1.0/facility/search-facilities`.
+   - Live NHPR sandbox testing remains pending until WombTo18 provides sandbox credentials, `ABDM_BRIDGE_ID`, and approved synthetic professional/facility test identities.
+
+11. **ABHA Address Creation Response Shape (`enrol/abha-address`):**
    - `08-m1-post-v3-enrollment-enrol-abha-address-create-abha-aadhaar-otp` lists `txnId`, `abhaAddress`, `preferred` in its schema bullet list, whereas its 200 example response and `abdm-m1` skill exit condition show `txnId`, `healthIdNumber`, `preferredAbhaAddress`.
    - **Resolution:** CHIP parses both `preferredAbhaAddress || abhaAddress` and `healthIdNumber || ABHANumber` defensively.
