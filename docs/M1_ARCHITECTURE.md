@@ -17,7 +17,7 @@ CHIP enforces three distinct identity concepts:
    - **Aadhaar non-retention:** Parent Aadhaar is strictly transient, RSA-encrypted in-process, cleared from server memory upon verification, and never persisted in PostgreSQL, logs, transaction history, or browser storage. OTP values are never persisted.
 3. **Child Patient & Child's Own ABHA (`children`):**
    - The child is always the primary patient (`Patient` in FHIR Document Bundles) and owns their own clinical records and Care Contexts.
-   - A child can be registered independently (`POST /api/m1/children`) or under a parent account without requiring a parent or child ABHA.
+   - A child must be registered under an active parent or guardian CHIP account (`guardianId` required on `POST /api/m1/children` and `POST /api/m1/guardians/:guardianId/children`) without requiring a parent or child ABHA.
    - **No guardian ABHA substitution:** Guardian ABHA numbers/addresses are never copied onto child records (`GUARDIAN_CHILD_ABHA_MISMATCH` guard in M1, M2, and M3).
    - **Child ABHA Eligibility:** Official ABDM Child ABHA creation (`POST /abha/api/v3/enrollment/enrol/byAadhaar` with `authMethods: ["child"]` + `BENEFIT_NAME`) and `GET /abha/api/v3/enrollment/profile/children` are restricted to **NHA-approved Government integrators** with an assigned `BENEFIT_NAME`. When eligibility is not established (`private` or `unconfirmed`), CHIP blocks the restricted call (`403 CHIP-CHILD-ABHA-UNAVAILABLE`) and keeps the child active without an ABHA. Existing child ABHAs can only be linked after verified ABDM `X-token` authentication (`POST /api/m1/children/:childId/abha/link-verified`).
 

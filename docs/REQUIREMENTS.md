@@ -12,7 +12,7 @@ This document defines the implemented functional requirements, non-functional re
 - **Aadhaar Non-Retention:** Parent Aadhaar numbers are used transiently for RSA-encrypted ABDM requests only, cleared from memory immediately after verification, and never stored in PostgreSQL, logs, transactions, or browser storage.
 
 ### 1.2 Child Patient Profiles & Guardian Relationships (M1)
-- **Independent Child Identity:** Every child has an independent patient record (`children`) that can be created with or without a guardian ABHA or child ABHA.
+- **Independent Child Identity:** Every child has an independent patient record (`children`) registered under a parent/guardian CHIP account without requiring a guardian ABHA or child ABHA.
 - **Identity Separation:** Guardian ABHA numbers and ABHA addresses must never be copied into child ABHA fields (`GUARDIAN_CHILD_ABHA_MISMATCH`).
 - **Guardian/Nominee Relationships:** `guardian_child_links` supports multiple children per parent account and multiple authorised guardians per child, tracking `relationship`, `nominee_role`, `verification_status`, `consent_status`, and audit timestamps.
 - **Child ABHA Eligibility:** Child ABHA creation (`authMethods: ["child"]`) and parent child-list retrieval are executed only when `ABDM_INTEGRATOR_TYPE=government` and `ABDM_BENEFIT_NAME` are configured; otherwise CHIP blocks the restricted call (`403 CHIP-CHILD-ABHA-UNAVAILABLE`) and keeps the child active in CHIP. Existing child ABHAs require verified ABDM `X-token` authentication before linking.

@@ -31,6 +31,15 @@ export function createM1ProfileRouter({ profileService }) {
     }
   });
 
+  router.get('/m1/guardians', async (req, res, next) => {
+    try {
+      const result = await profileService.listGuardians(req.operatorSession || null);
+      return res.status(200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
   router.get('/m1/guardians/:guardianId', requireUuidParam('guardianId'), async (req, res, next) => {
     try {
       const result = await profileService.getGuardianSummary(

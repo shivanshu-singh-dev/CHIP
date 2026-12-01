@@ -470,7 +470,7 @@ export function buildOpenApiSpec() {
       '/api/m1/children': {
         post: {
           tags: ['M1 Profile & Child Link'],
-          summary: 'Register an independent child patient profile in CHIP (no ABHA required)',
+          summary: 'Register a child patient profile under a parent/guardian account in CHIP (no ABHA required)',
           responses: { 201: { description: 'Child patient registered' } }
         }
       },

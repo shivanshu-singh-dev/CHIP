@@ -15,7 +15,14 @@ const RELATIONSHIP_LABELS = {
   legal_guardian: 'Legal Guardian'
 };
 
-export default function ProfileAndChildPanel({ api, activeSession, onChildLinked }) {
+export default function ProfileAndChildPanel({
+  api,
+  activeSession,
+  onChildLinked,
+  onNavigateRegisterParent
+}) {
+  const [guardiansList, setGuardiansList] = useState([]);
+  const [selectedGuardianId, setSelectedGuardianId] = useState(activeSession?.guardian?.id || '');
   const [guardian, setGuardian] = useState(activeSession?.guardian || null);
   const [children, setChildren] = useState([]);
   const [childName, setChildName] = useState('');
@@ -27,19 +34,45 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
   const [statusMessage, setStatusMessage] = useState('');
 
   useEffect(() => {
-    setGuardian(activeSession?.guardian || null);
-    if (activeSession?.guardian?.id) {
+    if (api.listGuardians) {
       api
-        .getGuardianSummary(activeSession.guardian.id)
+        .listGuardians()
         .then((res) => {
-          if (res?.ok && res.body) {
-            setGuardian(res.body.guardian);
-            setChildren(res.body.children || []);
+          if (res?.ok && Array.isArray(res.body?.guardians)) {
+            setGuardiansList(res.body.guardians);
+            if (!selectedGuardianId && !activeSession?.guardian?.id && res.body.guardians.length > 0) {
+              setSelectedGuardianId(res.body.guardians[0].id);
+            }
           }
         })
         .catch(() => {});
     }
-  }, [activeSession, api]);
+  }, [api]);
+
+  useEffect(() => {
+    if (activeSession?.guardian?.id) {
+      setSelectedGuardianId(activeSession.guardian.id);
+      setGuardian(activeSession.guardian);
+    }
+  }, [activeSession]);
+
+  useEffect(() => {
+    const targetId = selectedGuardianId || activeSession?.guardian?.id;
+    if (!targetId) {
+      setGuardian(null);
+      setChildren([]);
+      return;
+    }
+    api
+      .getGuardianSummary(targetId)
+      .then((res) => {
+        if (res?.ok && res.body) {
+          setGuardian(res.body.guardian);
+          setChildren(res.body.children || []);
+        }
+      })
+      .catch(() => {});
+  }, [selectedGuardianId, activeSession, api]);
 
   async function handleSyncProfile() {
     if (!activeSession?.authSessionId && !activeSession?.enrolmentId) return;
@@ -153,28 +186,82 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
         {errorMessage ? <AlertBanner tone="danger">{errorMessage}</AlertBanner> : null}
         {statusMessage ? <AlertBanner tone="success">{statusMessage}</AlertBanner> : null}
 
-        {!guardian?.id ? (
+        {guardiansList.length === 0 && !guardian?.id ? (
           <EmptyState
             icon="patients"
-            title="Parent or guardian account required"
-            description="Sign in or register a parent or guardian account under Parent Sign In / Verify ABHA first, then register and manage dependent child patients."
+            title="No parent or guardian registered yet"
+            description="Register a parent or guardian account first, then add and manage dependent child patients."
+            action={
+              onNavigateRegisterParent ? (
+                <button type="button" className="btn btn-primary" onClick={onNavigateRegisterParent}>
+                  Register New Parent / Guardian
+                </button>
+              ) : null
+            }
           />
         ) : (
           <>
-            <div className="kv-grid">
-              <div className="kv-item">
-                <span className="kv-label">Parent / Guardian Name</span>
-                <span className="kv-val">{guardian.fullName || 'Parent Account'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Parent Account Status</span>
-                <span className="kv-val">{guardian.mobileVerified ? 'Mobile Verified' : 'Active'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Parent&apos;s Own ABHA</span>
-                <span className="kv-val">{guardian.abhaLinked || guardian.kycVerified ? 'Linked to Parent' : 'Not Linked Yet'}</span>
-              </div>
+            <div className="form-grid">
+              <label className="field">
+                <span className="field-label">
+                  Select Registered Parent / Guardian <span className="field-required">*</span>
+                </span>
+                <select
+                  required
+                  value={selectedGuardianId || guardian?.id || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__NEW_PARENT__') {
+                      onNavigateRegisterParent?.();
+                      return;
+                    }
+                    setSelectedGuardianId(val);
+                  }}
+                >
+                  <option value="" disabled>
+                    Choose a parent or guardian...
+                  </option>
+                  {(guardiansList.length > 0 ? guardiansList : guardian ? [guardian] : []).map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.fullName || 'Parent Account'}
+                      {g.abhaLinked || g.kycVerified ? ' (ABHA Linked)' : g.mobileVerified ? ' (Mobile Verified)' : ''}
+                    </option>
+                  ))}
+                  {onNavigateRegisterParent ? (
+                    <option value="__NEW_PARENT__">+ Register New Parent / Guardian...</option>
+                  ) : null}
+                </select>
+              </label>
+              {onNavigateRegisterParent ? (
+                <div className="field" style={{ justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={onNavigateRegisterParent}
+                  >
+                    <Icon name="plus" size={15} />
+                    <span>Register New Parent</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
+
+            {guardian ? (
+              <div className="kv-grid">
+                <div className="kv-item">
+                  <span className="kv-label">Parent / Guardian Name</span>
+                  <span className="kv-val">{guardian.fullName || 'Parent Account'}</span>
+                </div>
+                <div className="kv-item">
+                  <span className="kv-label">Parent Account Status</span>
+                  <span className="kv-val">{guardian.mobileVerified ? 'Mobile Verified' : 'Active'}</span>
+                </div>
+                <div className="kv-item">
+                  <span className="kv-label">Parent&apos;s Own ABHA</span>
+                  <span className="kv-val">{guardian.abhaLinked || guardian.kycVerified ? 'Linked to Parent' : 'Not Linked Yet'}</span>
+                </div>
+              </div>
+            ) : null}
 
             {activeSession?.authSessionId || activeSession?.enrolmentId ? (
               <div className="button-row">

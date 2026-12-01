@@ -772,8 +772,14 @@ export function createM1ProfileService({
     };
   }
 
+  async function listGuardians(actor = null) {
+    const guardians = await guardianRepo.listGuardians(actor);
+    return { guardians };
+  }
+
   return {
     fetchAndSyncAbhaProfile,
+    listGuardians,
     getGuardianSummary,
     registerChildForGuardian,
     registerChild,

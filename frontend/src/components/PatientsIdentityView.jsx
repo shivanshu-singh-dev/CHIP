@@ -233,6 +233,7 @@ export default function PatientsIdentityView({ api, activeSession, onGuardianSes
           api={api}
           activeSession={activeSession}
           onChildLinked={loadPatients}
+          onNavigateRegisterParent={() => setSubTab('verify')}
         />
       ) : null}
 

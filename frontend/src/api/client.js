@@ -106,6 +106,10 @@ export function syncAbhaProfile({ authSessionId = null, enrolmentId = null, guar
   return requestJson(`/api/m1/profile/abha?${params.toString()}`);
 }
 
+export function listGuardians() {
+  return requestJson('/api/m1/guardians');
+}
+
 export function getGuardianSummary(guardianId) {
   return requestJson(`/api/m1/guardians/${encodeURIComponent(guardianId)}`);
 }

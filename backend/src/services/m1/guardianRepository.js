@@ -894,8 +894,34 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
     );
   }
 
+  async function listGuardians(actor = null) {
+    if (!dbPool) return [];
+    const params = [];
+    let whereClause = '';
+    if (actor && actor.role !== 'admin' && actor.operatorId) {
+      params.push(actor.operatorId);
+      whereClause = `WHERE (created_by_operator_id IS NULL OR created_by_operator_id = $1)`;
+    }
+    const res = await dbPool.query(
+      `SELECT id, full_name, mobile_masked, mobile_verified, abha_linked, kyc_verified, created_at
+       FROM guardians
+       ${whereClause}
+       ORDER BY created_at DESC`,
+      params
+    );
+    return res.rows.map((g) => ({
+      id: g.id,
+      fullName: g.full_name || 'Parent / Guardian',
+      mobileMasked: g.mobile_masked || null,
+      mobileVerified: Boolean(g.mobile_verified),
+      abhaLinked: Boolean(g.abha_linked),
+      kycVerified: Boolean(g.kyc_verified)
+    }));
+  }
+
   return {
     insertConsentRecord,
+    listGuardians,
     upsertGuardianChipAccount,
     findGuardianByMobile,
     markGuardianRecoveryVerified,
