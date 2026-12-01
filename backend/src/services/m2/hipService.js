@@ -406,12 +406,18 @@ export function createHipService({
 
     async notifyContextChange({ abhaAddress, careContextReference, hiTypes }) {
       assertHipConfigured();
+      if (!abhaAddress || !careContextReference) {
+        const err = new Error('abhaAddress and careContextReference are required.');
+        err.status = 400;
+        throw err;
+      }
       const contexts = await recordRepository.getCareContextsByReferences([careContextReference]);
       if (!contexts[0]) {
         const err = new Error('Care context not found.');
         err.status = 404;
         throw err;
       }
+      await validateChildAbhaPolicy(contexts[0].child_id, abhaAddress);
       const requestId = crypto.randomUUID();
       await hipRepository.createLinkRequest({
         flowType: 'context_notify',
@@ -422,37 +428,49 @@ export function createHipService({
         status: 'sent'
       });
 
-      const res = await sendGatewayPost({
-        path: '/api/hiecm/hip/v3/link/context/notify',
-        body: {
-          notification: {
-            patient: { id: abhaAddress },
-            careContext: {
-              patientReference: contexts[0].patient_reference,
-              careContextReference
-            },
-            hiTypes: Array.isArray(hiTypes) && hiTypes.length > 0 ? hiTypes : [contexts[0].hi_type],
-            date: new Date().toISOString(),
-            hip: { id: config.abdm.hipId }
-          }
-        },
-        operationType: 'm2_link_context_notify',
-        requestId,
-        includeHipHeader: true
-      });
+      try {
+        const res = await sendGatewayPost({
+          path: '/api/hiecm/hip/v3/link/context/notify',
+          body: {
+            notification: {
+              patient: { id: abhaAddress },
+              careContext: {
+                patientReference: contexts[0].patient_reference,
+                careContextReference
+              },
+              hiTypes: Array.isArray(hiTypes) && hiTypes.length > 0 ? hiTypes : [contexts[0].hi_type],
+              date: new Date().toISOString(),
+              hip: { id: config.abdm.hipId }
+            }
+          },
+          operationType: 'm2_link_context_notify',
+          requestId,
+          includeHipHeader: true
+        });
 
-      await hipRepository.updateLinkRequest({
-        requestId,
-        status: 'accepted_waiting',
-        httpStatus: res.status
-      });
-      return { status: 'accepted_waiting', requestId };
+        await hipRepository.updateLinkRequest({
+          requestId,
+          status: 'accepted_waiting',
+          httpStatus: res.status
+        });
+        return { status: 'accepted_waiting', requestId };
+      } catch (err) {
+        await hipRepository.updateLinkRequest({
+          requestId,
+          status: 'failed',
+          httpStatus: err.httpStatus || err.status || null,
+          errorCode: err.abdmCode || err.code || 'M2_CONTEXT_NOTIFY_FAILED',
+          errorMessage: err.message
+        });
+        throw err;
+      }
     },
 
     async sendSmsNotification({ phoneNo }) {
       assertHipConfigured();
-      if (!phoneNo) {
-        const err = new Error('phoneNo is required.');
+      const normalizedPhone = typeof phoneNo === 'string' ? phoneNo.trim() : '';
+      if (!normalizedPhone || !/^\+?\d{10,15}$/.test(normalizedPhone)) {
+        const err = new Error('A valid phoneNo (10 to 15 digits, optional leading +) is required.');
         err.status = 400;
         throw err;
       }
@@ -462,26 +480,37 @@ export function createHipService({
         requestId,
         status: 'sent'
       });
-      const res = await sendGatewayPost({
-        path: '/api/hiecm/hip/v3/link/patient/links/sms/notify2',
-        body: {
-          notification: {
-            phoneNo,
-            hip: {
-              id: config.abdm.hipId,
-              name: config.abdm.hipName
+      try {
+        const res = await sendGatewayPost({
+          path: '/api/hiecm/hip/v3/link/patient/links/sms/notify2',
+          body: {
+            notification: {
+              phoneNo: normalizedPhone,
+              hip: {
+                id: config.abdm.hipId,
+                name: config.abdm.hipName
+              }
             }
-          }
-        },
-        operationType: 'm2_sms_notify',
-        requestId
-      });
-      await hipRepository.updateLinkRequest({
-        requestId,
-        status: 'accepted_waiting',
-        httpStatus: res.status
-      });
-      return { status: 'accepted_waiting', requestId };
+          },
+          operationType: 'm2_sms_notify',
+          requestId
+        });
+        await hipRepository.updateLinkRequest({
+          requestId,
+          status: 'accepted_waiting',
+          httpStatus: res.status
+        });
+        return { status: 'accepted_waiting', requestId };
+      } catch (err) {
+        await hipRepository.updateLinkRequest({
+          requestId,
+          status: 'failed',
+          httpStatus: err.httpStatus || err.status || null,
+          errorCode: err.abdmCode || err.code || 'M2_SMS_NOTIFY_FAILED',
+          errorMessage: err.message
+        });
+        throw err;
+      }
     },
 
     // --- Inbound ABDM Callback Handlers ---

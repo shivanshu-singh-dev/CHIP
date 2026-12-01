@@ -94,10 +94,15 @@ export function createHfrService({ config, abdmFoundation, registryRepository })
     },
 
     async deduplicateFacility({ name, address, district, subDistrict, village = '', geolocation = '', facilityId = '' }) {
+      if (!name || typeof name !== 'string' || !name.trim() || (!district && !address)) {
+        const err = new Error('Facility name and district or address are required for deduplication.');
+        err.status = 400;
+        throw err;
+      }
       const res = await callNhpr({
         path: '/search/address/filter/deduplicate',
         method: 'POST',
-        body: { name, address, district, subDistrict, village, geolocation, facilityId },
+        body: { name: name.trim(), address, district, subDistrict, village, geolocation, facilityId },
         operationType: 'm4_hfr_deduplicate'
       });
       return res.data;

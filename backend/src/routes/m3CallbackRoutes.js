@@ -13,7 +13,6 @@ export function createM3CallbackRoutes({ config, hipRepository, hiuService, fetc
     answerPathSuffixes: [
       '/consent/request/on-init',
       '/consent/on-fetch',
-      '/consent/request/on-status',
       '/health-information/on-request'
     ],
     fetchImpl

@@ -185,7 +185,7 @@ export function createApp({
   });
 
   app.use((err, _req, res, _next) => {
-    const status = err?.statusCode || err?.status || 500;
+    const status = err?.statusCode || err?.status || err?.httpStatus || 500;
     logger.error('Unhandled Express error', { message: err?.message, code: err?.code, status });
     res.status(status).json({
       error: status >= 500 && status !== 503 ? 'Internal Server Error' : err?.message || 'Request failed',
