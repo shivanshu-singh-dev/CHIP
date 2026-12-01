@@ -267,11 +267,93 @@ export function createHiuRepository(pool) {
       return res.rows[0] || null;
     },
 
+    async updateDataRequestNotifyOutcome({ transactionId, notifyStatus, notifyLastError = null, txStatus = null, receiptNotifiedAt = null }) {
+      assertPool();
+      const res = await pool.query(
+        `UPDATE hiu_data_requests
+         SET notify_status = $2,
+             notify_attempts = notify_attempts + 1,
+             notify_last_error = $3,
+             tx_status = COALESCE($4, tx_status),
+             receipt_notified_at = COALESCE($5, receipt_notified_at),
+             updated_at = NOW()
+         WHERE transaction_id = $1
+         RETURNING *`,
+        [transactionId, notifyStatus, notifyLastError, txStatus, receiptNotifiedAt]
+      );
+      return res.rows[0] || null;
+    },
+
+    async eraseEphemeralPrivateKey(transactionId) {
+      assertPool();
+      await pool.query(
+        `UPDATE hiu_data_requests
+         SET ephemeral_private_key_pem = '[ERASED]',
+             updated_at = NOW()
+         WHERE transaction_id = $1`,
+        [transactionId]
+      );
+    },
+
+    async cleanupExpiredData() {
+      assertPool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const recRes = await client.query(
+          `UPDATE hiu_received_records rr
+           SET fhir_bundle = '{}'::jsonb,
+               erased_at = NOW()
+           FROM hiu_consent_artefacts a, hiu_data_requests dr
+           WHERE rr.artefact_id = a.artefact_id
+             AND rr.hiu_data_request_id = dr.id
+             AND rr.erased_at IS NULL
+             AND a.data_erase_at IS NOT NULL
+             AND a.data_erase_at <= NOW()
+             AND dr.tx_status NOT IN ('sent', 'accepted_waiting', 'data_received', 'decrypted')
+           RETURNING rr.id`
+        );
+        const keyRes = await client.query(
+          `UPDATE hiu_data_requests dr
+           SET ephemeral_private_key_pem = '[ERASED]',
+               updated_at = NOW()
+           FROM hiu_consent_artefacts a
+           WHERE dr.artefact_id = a.artefact_id
+             AND dr.ephemeral_private_key_pem <> '[ERASED]'
+             AND a.data_erase_at IS NOT NULL
+             AND a.data_erase_at <= NOW()
+             AND dr.tx_status NOT IN ('sent', 'accepted_waiting', 'data_received', 'decrypted')
+           RETURNING dr.id`
+        );
+        const artRes = await client.query(
+          `UPDATE hiu_consent_artefacts
+           SET status = 'EXPIRED', updated_at = NOW()
+           WHERE status = 'GRANTED'
+             AND data_erase_at IS NOT NULL
+             AND data_erase_at <= NOW()
+           RETURNING id`
+        );
+        await client.query('COMMIT');
+        return {
+          erasedRecordsCount: recRes.rowCount || 0,
+          erasedKeysCount: keyRes.rowCount || 0,
+          expiredArtefactsCount: artRes.rowCount || 0
+        };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
     async listDataRequests() {
       assertPool();
       const res = await pool.query(
         `SELECT id, artefact_id, child_id, request_id, transaction_id, data_push_url,
-                date_from, date_to, tx_status, error_code, error_message, receipt_notified_at, created_at
+                date_from, date_to, tx_status, error_code, error_message,
+                notify_status, notify_attempts, notify_last_error,
+                receipt_notified_at, created_at
          FROM hiu_data_requests
          ORDER BY created_at DESC
          LIMIT 50`

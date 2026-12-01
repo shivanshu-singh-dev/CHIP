@@ -1,6 +1,7 @@
 async function requestJson(url, options = {}) {
   try {
     const response = await fetch(url, {
+      credentials: 'include',
       headers: {
         Accept: 'application/json',
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -242,4 +243,68 @@ export function linkM4FacilityBridges(payload) {
     method: 'POST',
     body: JSON.stringify(payload)
   });
+}
+
+export function registerM4Professional(payload) {
+  return requestJson('/api/m4/hpr/professionals', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function onboardM4FacilityBasic(payload) {
+  return requestJson('/api/m4/hfr/facilities/basic', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function updateM4FacilityAdditional(payload) {
+  return requestJson('/api/m4/hfr/facilities/additional', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function updateM4FacilityDetailed(payload) {
+  return requestJson('/api/m4/hfr/facilities/detailed', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function submitM4Facility(payload) {
+  return requestJson('/api/m4/hfr/facilities/submit', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function linkM4ProfessionalToFacility(payload) {
+  return requestJson('/api/m4/hfr/professional-links', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function getOperatorMe() {
+  return requestJson('/api/operator/me');
+}
+
+export function registerOperator(payload) {
+  return requestJson('/api/operator/register', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function loginOperator(payload) {
+  return requestJson('/api/operator/login', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function logoutOperator() {
+  return requestJson('/api/operator/logout', { method: 'POST' });
 }

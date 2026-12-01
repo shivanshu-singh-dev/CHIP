@@ -28,6 +28,8 @@ import { createRegistryRepository } from './services/m4/registryRepository.js';
 import { createHprService } from './services/m4/hprService.js';
 import { createHfrService } from './services/m4/hfrService.js';
 import { createM4Routes } from './routes/m4Routes.js';
+import { createOperatorAuthService, createRateLimiter } from './services/auth/operatorAuth.js';
+import { createOperatorAuthRoutes } from './routes/operatorAuthRoutes.js';
 
 /**
  * Constructs the CHIP Express application with injectable config, DB pool, logger, and M1 services.
@@ -118,11 +120,16 @@ export function createApp({
       abdmFoundation: foundation,
       registryRepository: m4Repo
     });
+  const operatorAuth = createOperatorAuthService({ config, dbPool });
+  const requireOperator = operatorAuth.requireOperatorAuth(['admin', 'clinician', 'operator']);
+  const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 300 });
+  const authRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30 });
 
   app.use(helmet());
   app.use(
     cors({
       origin: config.frontendOrigin,
+      credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS']
     })
   );
@@ -133,16 +140,28 @@ export function createApp({
   });
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
+  app.use('/api', apiRateLimiter);
+  app.use('/api/operator', authRateLimiter, createOperatorAuthRoutes({ operatorAuthService: operatorAuth, config }));
   app.use('/api', createHealthRouter({ config, dbPool }));
   app.use('/api', createM1StatusRouter({ config, abdmFoundation: foundation }));
+  app.use(['/api/m1/enrol', '/api/m1/auth', '/api/m1/profile', '/api/m1/guardians'], requireOperator);
   app.use('/api', createM1EnrolRouter({ enrolmentService: m1Enrol }));
   app.use('/api', createM1AuthRouter({ authService: m1Auth }));
   app.use('/api', createM1ProfileRouter({ profileService: m1Profile }));
-  app.use('/api/m2', createM2Routes({ recordService: m2Records, hipService: m2Hip }));
+  app.use('/api/m2', requireOperator, createM2Routes({ recordService: m2Records, hipService: m2Hip }));
   app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip }));
-  app.use('/api/m3', createM3Routes({ hiuService: m3Hiu }));
+  // Separate M3 HIU Data Push Receiver (external HIPs push here without operator cookie)
+  app.post('/api/m3/data-push', async (req, res, next) => {
+    try {
+      const result = await m3Hiu.handleDataPush(req.body || {});
+      res.status(202).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+  app.use('/api/m3', requireOperator, createM3Routes({ hiuService: m3Hiu }));
   app.use('/api', createM3CallbackRoutes({ config, hipRepository: m2HipRepo, hiuService: m3Hiu }));
-  app.use('/api/m4', createM4Routes({ hprService: m4Hpr, hfrService: m4Hfr }));
+  app.use('/api/m4', requireOperator, createM4Routes({ hprService: m4Hpr, hfrService: m4Hfr }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

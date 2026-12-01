@@ -25,7 +25,13 @@ CHIP is a child health infrastructure platform prototype being built to integrat
 - **Frontend Console (`frontend/`):**
   - React + Vite UI covering M1 Enrolment/Login/Guardian–Child, M2 HIP, M3 HIU, and M4 Registry tabs
 - **Documentation & Governance:**
-  - M1 technical architecture & schema overview: [`docs/M1_ARCHITECTURE.md`](./docs/M1_ARCHITECTURE.md)
+  - Full M1–M4 system & sequence diagrams: [`docs/CHIP_ARCHITECTURE.md`](./docs/CHIP_ARCHITECTURE.md)
+  - Database schema & ER diagram (23 tables): [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md)
+  - ABDM endpoints, callbacks & workflows: [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md)
+  - Known issues & external blockers: [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md)
+  - AI development & validation record: [`docs/AI_DEVELOPMENT.md`](./docs/AI_DEVELOPMENT.md)
+  - Technical Q&A (15 assessment questions): [`docs/TECHNICAL_QUESTIONS.md`](./docs/TECHNICAL_QUESTIONS.md)
+  - M1 architecture notes: [`docs/M1_ARCHITECTURE.md`](./docs/M1_ARCHITECTURE.md)
   - Verified source registry: [`docs/REFERENCES.md`](./docs/REFERENCES.md)
   - Native Windows PostgreSQL setup guide: [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md)
   - Environment placeholder template: [`.env.example`](./.env.example)
@@ -104,6 +110,10 @@ Copy `.env.example` to `.env` and populate values locally. Never commit `.env` o
 | `ABDM_HIU_ID` | M3 HIU Identifier (pending WombTo18 NHPR onboarding) | `YOUR_SANDBOX_HIU_ID` |
 | `ABDM_HIU_NAME` | M3 HIU display name | `CHIP Child Health HIU` |
 | `ABDM_HIU_DATA_PUSH_URL` | HIU `dataPushUrl` endpoint for encrypted FHIR receipt | `http://localhost:4000/api/m3/data-push` |
+| `ABDM_REQUIRE_PUBLIC_HTTPS` | Rejects localhost/private/non-HTTPS `dataPushUrl` when `true` | `false` |
+| `CHIP_KEY_ENCRYPTION_KEY` | 32-byte hex/base64 master key for encrypting M3 private keys at rest | empty (local ephemeral fallback in dev/test) |
+| `CHIP_OPERATOR_AUTH_ENABLED` | Enables operator session auth on `/api/m1/*`–`/api/m4/*` | `true` (`false` default in `test`) |
+| `CHIP_OPERATOR_SESSION_SECRET` | HMAC secret for signing operator `HttpOnly` session cookies | empty (ephemeral in dev/test) |
 | `ABDM_NHPR_BASE_URL` | M4 NHPR (HPR & HFR) sandbox base URL | `https://apihspsbx.abdm.gov.in/v4/int` |
 | `ABDM_BRIDGE_ID` | M4 ABDM Bridge ID for Facility-to-Bridge linkage | `YOUR_SANDBOX_BRIDGE_ID` |
 
@@ -116,9 +126,10 @@ Copy `.env.example` to `.env` and populate values locally. Never commit `.env` o
 - M2 HIP & FHIR schema migration: [`backend/src/db/migrations/002_m2_hip_records.sql`](./backend/src/db/migrations/002_m2_hip_records.sql)
 - M3 HIU Consent & Data Flow migration: [`backend/src/db/migrations/003_m3_hiu_consent.sql`](./backend/src/db/migrations/003_m3_hiu_consent.sql)
 - M4 HPR & HFR Registry migration: [`backend/src/db/migrations/004_m4_hpr_hfr.sql`](./backend/src/db/migrations/004_m4_hpr_hfr.sql)
+- Security, outbox & retention migration: [`backend/src/db/migrations/005_security_and_reliability.sql`](./backend/src/db/migrations/005_security_and_reliability.sql)
 - Commands:
   - `npm run migrate` — executes pending SQL migrations inside per-file transactions
-  - `npm run db:check` — verifies PostgreSQL connection and all 22 M1–M4 + migration tables
+  - `npm run db:check` — verifies PostgreSQL connection and all 23 M1–M4 + security/migration tables
 
 ---
 

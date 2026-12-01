@@ -19,12 +19,22 @@ function collectReferences(node, pathPrefix = '$', out = []) {
   return out;
 }
 
+const VALID_COMPOSITION_STATUSES = new Set(['preliminary', 'final', 'amended', 'entered-in-error']);
+const VALID_PATIENT_GENDERS = new Set(['male', 'female', 'other', 'unknown']);
+
+function isIsoDateTime(val) {
+  return typeof val === 'string' && !Number.isNaN(new Date(val).getTime()) && val.includes('T');
+}
+
 /**
- * Validates an ABDM NRCeS R4 (v6.5.0) DocumentBundle structurally and checks internal reference integrity.
+ * Validates an ABDM NRCeS R4 (v6.5.0) DocumentBundle structurally and checks profile URLs,
+ * core data types/cardinalities, terminology codes, and internal reference integrity.
  */
 export function validateFhirDocumentBundle(bundle, expectedHiType) {
   const errors = [];
   const warnings = [];
+  let profileErrors = 0;
+  let terminologyErrors = 0;
 
   if (!bundle || typeof bundle !== 'object') {
     return {
@@ -49,13 +59,14 @@ export function validateFhirDocumentBundle(bundle, expectedHiType) {
     errors.push('Bundle.meta.versionId is required by DocumentBundle profile.');
   }
   if (!Array.isArray(bundle.meta?.profile) || !bundle.meta.profile.includes(FHIR_PROFILES.DocumentBundle)) {
+    profileErrors += 1;
     errors.push(`Bundle.meta.profile must include ${FHIR_PROFILES.DocumentBundle}.`);
   }
   if (!bundle.identifier?.system || !bundle.identifier?.value) {
     errors.push('Bundle.identifier.system and Bundle.identifier.value are required.');
   }
-  if (!bundle.timestamp) {
-    errors.push('Bundle.timestamp is required.');
+  if (!isIsoDateTime(bundle.timestamp)) {
+    errors.push('Bundle.timestamp must be a valid ISO-8601 dateTime.');
   }
 
   const entries = Array.isArray(bundle.entry) ? bundle.entry : [];
@@ -70,16 +81,17 @@ export function validateFhirDocumentBundle(bundle, expectedHiType) {
   } else {
     const hiType = expectedHiType;
     if (hiType && (!Array.isArray(firstResource.meta?.profile) || !firstResource.meta.profile.includes(FHIR_PROFILES[hiType]))) {
+      profileErrors += 1;
       errors.push(`Composition.meta.profile must include ${FHIR_PROFILES[hiType]}.`);
     }
-    if (!firstResource.status) {
-      errors.push('Composition.status is required.');
+    if (!firstResource.status || !VALID_COMPOSITION_STATUSES.has(firstResource.status)) {
+      errors.push('Composition.status must be one of: preliminary, final, amended, entered-in-error.');
     }
     if (!firstResource.subject?.reference) {
       errors.push('Composition.subject.reference is required.');
     }
-    if (!firstResource.date) {
-      errors.push('Composition.date is required.');
+    if (!isIsoDateTime(firstResource.date)) {
+      errors.push('Composition.date must be a valid ISO-8601 dateTime.');
     }
     if (!Array.isArray(firstResource.author) || firstResource.author.length === 0) {
       errors.push('Composition.author is required.');
@@ -94,9 +106,11 @@ export function validateFhirDocumentBundle(bundle, expectedHiType) {
         (c) => c.system === 'http://snomed.info/sct' && c.code === expectedCode
       );
       if (!hasFixedCode) {
+        terminologyErrors += 1;
         errors.push(`Composition.type.coding must carry SNOMED CT code ${expectedCode} for ${hiType}.`);
       }
     } else if (hiType === 'WellnessRecord' && !firstResource.type?.text) {
+      terminologyErrors += 1;
       errors.push('Composition.type.text is required for WellnessRecord.');
     }
 
@@ -123,17 +137,40 @@ export function validateFhirDocumentBundle(bundle, expectedHiType) {
     if (!Array.isArray(patient.name) || patient.name.length === 0) {
       errors.push('Patient.name is required.');
     }
-    if (!patient.gender) {
-      errors.push('Patient.gender is required.');
+    if (!patient.gender || !VALID_PATIENT_GENDERS.has(patient.gender)) {
+      errors.push('Patient.gender must be one of: male, female, other, unknown.');
+    }
+    if (!Array.isArray(patient.meta?.profile) || !patient.meta.profile.includes(FHIR_PROFILES.Patient)) {
+      profileErrors += 1;
+      errors.push(`Patient.meta.profile must include ${FHIR_PROFILES.Patient}.`);
     }
   }
 
   const resourceTypes = new Set(entries.map((e) => e?.resource?.resourceType).filter(Boolean));
-  if (expectedHiType === 'ImmunizationRecord' && !resourceTypes.has('Immunization')) {
-    errors.push('ImmunizationRecord bundle must contain at least one Immunization resource.');
+  if (expectedHiType === 'ImmunizationRecord') {
+    const immEntries = entries.filter((e) => e?.resource?.resourceType === 'Immunization');
+    if (immEntries.length === 0) {
+      errors.push('ImmunizationRecord bundle must contain at least one Immunization resource.');
+    }
+    for (const e of immEntries) {
+      const imm = e.resource;
+      if (!imm.status) errors.push('Immunization.status is required.');
+      if (!imm.vaccineCode) errors.push('Immunization.vaccineCode is required.');
+      if (!imm.patient?.reference) errors.push('Immunization.patient.reference is required.');
+      if (!imm.occurrenceDateTime) errors.push('Immunization.occurrenceDateTime is required.');
+    }
   }
-  if (expectedHiType === 'WellnessRecord' && !resourceTypes.has('Observation')) {
-    errors.push('WellnessRecord bundle must contain at least one Observation resource.');
+  if (expectedHiType === 'WellnessRecord') {
+    const obsEntries = entries.filter((e) => e?.resource?.resourceType === 'Observation');
+    if (obsEntries.length === 0) {
+      errors.push('WellnessRecord bundle must contain at least one Observation resource.');
+    }
+    for (const e of obsEntries) {
+      const obs = e.resource;
+      if (!obs.status) errors.push('Observation.status is required.');
+      if (!obs.code) errors.push('Observation.code is required.');
+      if (!obs.subject?.reference) errors.push('Observation.subject.reference is required.');
+    }
   }
   if (expectedHiType === 'OPConsultRecord' && !resourceTypes.has('Encounter')) {
     errors.push('OPConsultRecord bundle must contain an Encounter resource.');
@@ -157,6 +194,13 @@ export function validateFhirDocumentBundle(bundle, expectedHiType) {
     valid: errors.length === 0,
     errors,
     warnings,
+    validationLevels: {
+      jsonParsed: true,
+      structuralValid: errors.length === 0,
+      profileUrlsValid: profileErrors === 0,
+      coreTerminologyValid: terminologyErrors === 0,
+      fullIgConformance: false
+    },
     summary: {
       hiType: expectedHiType || null,
       profile: expectedHiType ? FHIR_PROFILES[expectedHiType] : null,

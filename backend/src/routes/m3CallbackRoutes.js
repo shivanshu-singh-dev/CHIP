@@ -58,6 +58,29 @@ export function createM3CallbackRoutes({ config, hipRepository, hiuService }) {
       return res.status(200).json({ status: 'duplicate_ignored', requestId });
     }
 
+    const isAnswerCallback =
+      path.endsWith('/consent/request/on-init') ||
+      path.endsWith('/consent/on-fetch') ||
+      path.endsWith('/health-information/on-request');
+    if (isAnswerCallback) {
+      const corrId = req.body?.response?.requestId;
+      const known = corrId && hipRepository.hasKnownOutboundRequestId
+        ? await hipRepository.hasKnownOutboundRequestId(corrId)
+        : false;
+      if (!corrId || !known) {
+        await hipRepository.recordCallbackDelivery({
+          path,
+          requestId: corrId || requestId,
+          hipId: hiuIdHeader || null,
+          authPresent: true,
+          headerSummary,
+          processedStatus: 'rejected',
+          rejectionReason: 'Unknown response.requestId: callback does not match an outbound request'
+        });
+        return res.status(403).json({ error: 'Forbidden: response.requestId does not match an outbound request.' });
+      }
+    }
+
     req.abdmCallbackMeta = { path, requestId, hiuIdHeader, headerSummary };
     return next();
   }

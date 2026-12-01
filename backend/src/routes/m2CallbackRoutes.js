@@ -17,8 +17,26 @@ export function createM2CallbackRoutes({ config, hipRepository, hipService }) {
     const authHeader = req.get('authorization') || '';
     const hasBearer = authHeader.toLowerCase().startsWith('bearer ') && authHeader.length > 7;
     const hipIdHeader = req.get('x-hip-id') || '';
-    const requestId = req.body?.response?.requestId || req.get('request-id') || req.body?.transactionId || null;
     const headerSummary = summarizeHeaders(req.headers);
+    const bodyReqId = req.body?.response?.requestId;
+    const headerReqId = req.get('request-id');
+    const rawRequestId = bodyReqId !== undefined ? bodyReqId : headerReqId !== undefined ? headerReqId : null;
+    if (
+      rawRequestId !== null &&
+      (typeof rawRequestId !== 'string' || rawRequestId.trim().length === 0 || rawRequestId.length > 128)
+    ) {
+      await hipRepository.recordCallbackDelivery({
+        path,
+        requestId: null,
+        hipId: hipIdHeader || null,
+        authPresent: hasBearer,
+        headerSummary,
+        processedStatus: 'rejected',
+        rejectionReason: 'Malformed requestId identifier'
+      });
+      return res.status(400).json({ error: 'Invalid requestId identifier.' });
+    }
+    const requestId = rawRequestId ? rawRequestId.trim() : null;
 
     if (!hasBearer) {
       await hipRepository.recordCallbackDelivery({
@@ -57,6 +75,27 @@ export function createM2CallbackRoutes({ config, hipRepository, hipService }) {
         rejectionReason: 'Duplicate requestId callback delivery'
       });
       return res.status(200).json({ status: 'duplicate_ignored', requestId });
+    }
+
+    // Answer callbacks must correlate response.requestId to an outbound request CHIP actually sent
+    const isAnswerCallback = path.endsWith('/on-generate-token') || path.endsWith('/on_carecontext');
+    if (isAnswerCallback) {
+      const corrId = req.body?.response?.requestId;
+      const known = corrId && hipRepository.hasKnownOutboundRequestId
+        ? await hipRepository.hasKnownOutboundRequestId(corrId)
+        : false;
+      if (!corrId || !known) {
+        await hipRepository.recordCallbackDelivery({
+          path,
+          requestId: corrId || requestId,
+          hipId: hipIdHeader || null,
+          authPresent: true,
+          headerSummary,
+          processedStatus: 'rejected',
+          rejectionReason: 'Unknown response.requestId: callback does not match an outbound request'
+        });
+        return res.status(403).json({ error: 'Forbidden: response.requestId does not match an outbound request.' });
+      }
     }
 
     req.abdmCallbackMeta = { path, requestId, hipIdHeader, headerSummary };
@@ -98,7 +137,11 @@ export function createM2CallbackRoutes({ config, hipRepository, hipService }) {
 
   router.post('/v3/hip/patient/care-context/discover', async (req, res, next) => {
     try {
-      const result = await hipService.handleUserDiscover(req.body, req.abdmCallbackMeta.requestId);
+      const result = await hipService.handleUserDiscover(
+        req.body,
+        req.abdmCallbackMeta.requestId,
+        req.get('x-hiu-id') || null
+      );
       await recordProcessed(req);
       res.status(202).json(result);
     } catch (err) {

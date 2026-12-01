@@ -7,9 +7,9 @@ export function buildOpenApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'CHIP — Child Health Infrastructure Platform API',
-      version: '0.6.0',
+      version: '0.7.0',
       description:
-        'ABDM HIE-CM v3 sandbox prototype API (Milestones 1 & 2). Provides health, PostgreSQL readiness, M1 ABHA identity workflows, and M2 HIP clinical health records (ImmunizationRecord, WellnessRecord, OPConsultRecord), NRCeS FHIR R4 v6.5.0 bundle generation/validation, care context linking, consent notification handling, and ECDH-encrypted health information transfer.'
+        'ABDM HIE-CM v3 sandbox prototype API (Milestones 1–4). Provides health/DB readiness, M1 ABHA enrolment/login/profile/guardian-child linkage, M2 HIP clinical FHIR R4 v6.5.0 records/linking/Fidelius transfer, M3 HIU consent/artefact/decryption/validation/retention, M4 HPR/HFR/Bridge registry workflows, and local operator authentication.'
     },
     servers: [
       {
@@ -490,8 +490,23 @@ export function buildOpenApiSpec() {
         get: {
           tags: ['M3 HIU Consent & Data Flow'],
           summary: 'Inspect a single decrypted received FHIR DocumentBundle',
-          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-          responses: { 200: { description: 'Received record with FHIR bundle' }, 404: { description: 'Not found' } }
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+          responses: { 200: { description: 'Received record with FHIR bundle' }, 400: { description: 'Invalid UUID' }, 404: { description: 'Not found' } }
+        }
+      },
+      '/api/m3/notifications/{transactionId}/retry': {
+        post: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Retry pending or failed ABDM HIU receipt notification',
+          parameters: [{ name: 'transactionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 202: { description: 'Notification retried' }, 404: { description: 'Unknown transaction' } }
+        }
+      },
+      '/api/m3/retention/cleanup': {
+        post: {
+          tags: ['M3 HIU Consent & Data Flow'],
+          summary: 'Erase expired received FHIR bundles and ephemeral keys past dataEraseAt',
+          responses: { 200: { description: 'Retention cleanup summary' } }
         }
       },
       '/api/v3/hiu/consent/request/on-init': {
@@ -589,11 +604,33 @@ export function buildOpenApiSpec() {
           responses: { 200: { description: 'Lookup result' } }
         }
       },
+      '/api/m4/hpr/masters/{type}': {
+        get: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Fetch HPR master reference data (categories, states, councils, systemsOfMedicine)',
+          parameters: [
+            {
+              name: 'type',
+              in: 'path',
+              required: true,
+              schema: { type: 'string', enum: ['categories', 'states', 'medicalCouncils', 'nurseCouncils', 'systemsOfMedicine'] }
+            }
+          ],
+          responses: { 200: { description: 'Master data values' }, 400: { description: 'Unsupported master type' } }
+        }
+      },
       '/api/m4/hfr/search': {
         post: {
           tags: ['M4 HPR & HFR Registries'],
           summary: 'Search HFR facilities (/FacilityManagement/v1.5/facility/search)',
           responses: { 200: { description: 'Matching facilities' } }
+        }
+      },
+      '/api/m4/hfr/deduplicate': {
+        post: {
+          tags: ['M4 HPR & HFR Registries'],
+          summary: 'Check HFR address/facility deduplication before onboarding',
+          responses: { 200: { description: 'Deduplication matches' } }
         }
       },
       '/api/m4/hfr/facilities/basic': {

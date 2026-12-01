@@ -82,5 +82,23 @@ export function createM3Routes({ hiuService }) {
     }
   });
 
+  router.post('/notifications/:transactionId/retry', async (req, res, next) => {
+    try {
+      const result = await hiuService.retryReceiptNotification(req.params.transactionId);
+      res.status(202).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/retention/cleanup', async (req, res, next) => {
+    try {
+      const result = await hiuService.cleanupExpiredHealthInformation();
+      res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
 }

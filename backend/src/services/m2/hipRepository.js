@@ -91,14 +91,15 @@ export function createHipRepository(pool) {
       childId,
       careContextRefs,
       status = 'sent',
-      otpCodeHash
+      otpCodeHash,
+      otpExpiresAt = null
     }) {
       assertPool();
       const res = await pool.query(
         `INSERT INTO hip_link_requests (
           flow_type, request_id, transaction_id, link_ref_number,
-          abha_address, child_id, care_context_refs, status, otp_code_hash
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+          abha_address, child_id, care_context_refs, status, otp_code_hash, otp_expires_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
         RETURNING *`,
         [
           flowType,
@@ -109,10 +110,74 @@ export function createHipRepository(pool) {
           childId || null,
           JSON.stringify(careContextRefs || []),
           status,
-          otpCodeHash || null
+          otpCodeHash || null,
+          otpExpiresAt || null
         ]
       );
       return res.rows[0];
+    },
+
+    async verifyAndConsumeLinkOtp({ linkRefNumber, verifyHashFn }) {
+      assertPool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const sel = await client.query(
+          `SELECT * FROM hip_link_requests
+           WHERE link_ref_number = $1
+           ORDER BY created_at DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [linkRefNumber]
+        );
+        const row = sel.rows[0];
+        if (!row) {
+          await client.query('ROLLBACK');
+          return { status: 'not_found' };
+        }
+        if (row.otp_consumed) {
+          await client.query('ROLLBACK');
+          return { status: 'already_used', row };
+        }
+        if (row.otp_expires_at && new Date(row.otp_expires_at).getTime() <= Date.now()) {
+          await client.query(
+            `UPDATE hip_link_requests SET otp_consumed = TRUE, updated_at = NOW() WHERE id = $1`,
+            [row.id]
+          );
+          await client.query('COMMIT');
+          return { status: 'expired', row };
+        }
+        if ((row.otp_attempts || 0) >= 5) {
+          await client.query(
+            `UPDATE hip_link_requests SET otp_consumed = TRUE, updated_at = NOW() WHERE id = $1`,
+            [row.id]
+          );
+          await client.query('COMMIT');
+          return { status: 'too_many_attempts', row };
+        }
+
+        const matched = Boolean(verifyHashFn(row.otp_code_hash));
+        const nextAttempts = (row.otp_attempts || 0) + 1;
+        await client.query(
+          `UPDATE hip_link_requests
+           SET otp_attempts = $2,
+               otp_consumed = $3,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [row.id, nextAttempts, matched || nextAttempts >= 5]
+        );
+        await client.query('COMMIT');
+        return {
+          status: matched ? 'valid' : nextAttempts >= 5 ? 'too_many_attempts' : 'invalid',
+          row,
+          attemptsRemaining: Math.max(0, 5 - nextAttempts)
+        };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     },
 
     async updateLinkRequest({ requestId, status, httpStatus, errorCode, errorMessage, callbackPayload }) {
@@ -304,16 +369,55 @@ export function createHipRepository(pool) {
       return res.rows[0] || null;
     },
 
+    async getDataRequestByTxnId(transactionId) {
+      assertPool();
+      const res = await pool.query(`SELECT * FROM hip_data_requests WHERE transaction_id = $1`, [transactionId]);
+      return res.rows[0] || null;
+    },
+
+    async updateDataRequestNotifyOutcome({ transactionId, notifyStatus, notifyLastError = null }) {
+      assertPool();
+      const res = await pool.query(
+        `UPDATE hip_data_requests
+         SET notify_status = $2,
+             notify_attempts = notify_attempts + 1,
+             notify_last_error = $3,
+             updated_at = NOW()
+         WHERE transaction_id = $1
+         RETURNING *`,
+        [transactionId, notifyStatus, notifyLastError]
+      );
+      return res.rows[0] || null;
+    },
+
     async listDataRequests() {
       assertPool();
       const res = await pool.query(
         `SELECT id, transaction_id, request_id, consent_id, data_push_url, date_from, date_to,
-                status, care_context_statuses, error_code, error_message, acknowledged_at, transferred_at, created_at
+                status, care_context_statuses, error_code, error_message,
+                notify_status, notify_attempts, notify_last_error,
+                acknowledged_at, transferred_at, created_at
          FROM hip_data_requests
          ORDER BY created_at DESC
          LIMIT 50`
       );
       return res.rows;
+    },
+
+    async hasKnownOutboundRequestId(requestId) {
+      if (!pool || !requestId) return false;
+      const res = await pool.query(
+        `SELECT 1 FROM abdm_transactions WHERE abdm_request_id::text = $1
+         UNION ALL
+         SELECT 1 FROM hip_link_requests WHERE request_id::text = $1
+         UNION ALL
+         SELECT 1 FROM hiu_consent_requests WHERE request_id::text = $1
+         UNION ALL
+         SELECT 1 FROM hiu_data_requests WHERE request_id::text = $1
+         LIMIT 1`,
+        [String(requestId)]
+      );
+      return Boolean(res.rows[0]);
     },
 
     async hasProcessedCallback({ path, requestId }) {

@@ -8,6 +8,30 @@ export default function M4RegistryPanel({ api = defaultApi }) {
   const [hfrSearchName, setHfrSearchName] = useState('');
   const [hfrSearchResult, setHfrSearchResult] = useState(null);
   const [loginForm, setLoginForm] = useState({ hprId: '', password: '' });
+  const [authSessionId, setAuthSessionId] = useState('');
+  const [profForm, setProfForm] = useState({
+    fullName: '',
+    categoryCode: '1',
+    systemOfMedicine: 'Modern Medicine',
+    councilName: 'MCI',
+    registrationNumber: ''
+  });
+  const [hfrStep, setHfrStep] = useState(1);
+  const [hfrTrackingId, setHfrTrackingId] = useState('');
+  const [createdFacilityId, setCreatedFacilityId] = useState('');
+  const [hfrForm, setHfrForm] = useState({
+    facilityName: '',
+    ownershipCode: 'P',
+    systemOfMedicineCode: '1',
+    facilityTypeCode: '1',
+    stateLGDCode: '29',
+    districtLGDCode: '525',
+    addressLine1: '',
+    pincode: '',
+    specialities: 'Pediatrics',
+    sourceOfInformation: 'HRP_SUB_1'
+  });
+  const [profLinkForm, setProfLinkForm] = useState({ hprIdNumber: '', facilityId: '', roleAtFacility: 'Practitioner' });
   const [bridgeForm, setBridgeForm] = useState({
     facilityId: '',
     facilityName: 'CHIP Clinic',
@@ -54,7 +78,138 @@ export default function M4RegistryPanel({ api = defaultApi }) {
       setErrorMessage(res.body?.error || 'HPR login failed.');
       return;
     }
+    setAuthSessionId(res.body.authSessionId || '');
     setStatusMessage(`Authenticated HPR session (${res.body.authSessionId}) — hprToken stored server-side.`);
+    await refreshAll();
+  }
+
+  async function handleRegisterProfessional(e) {
+    e.preventDefault();
+    if (!authSessionId) {
+      setErrorMessage('Authenticate an HPR session first.');
+      return;
+    }
+    setBusy(true);
+    setErrorMessage('');
+    setStatusMessage('');
+    const res = await api.registerM4Professional({
+      authSessionId,
+      practitioner: {
+        healthProfessionalType: profForm.categoryCode,
+        personalInformation: { fullName: profForm.fullName },
+        registrationAcademic: {
+          systemOfMedicine: profForm.systemOfMedicine,
+          councilName: profForm.councilName,
+          registrationNumber: profForm.registrationNumber
+        }
+      }
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'HPR professional registration failed.');
+      return;
+    }
+    setStatusMessage(`HPR professional registered: ${res.body.professional?.hpr_id_number || 'submitted'}.`);
+    await refreshAll();
+  }
+
+  async function handleHfrBasic(e) {
+    e.preventDefault();
+    if (!authSessionId) {
+      setErrorMessage('Authenticate an HPR session (x-hprid-auth) before HFR onboarding.');
+      return;
+    }
+    setBusy(true);
+    setErrorMessage('');
+    const res = await api.onboardM4FacilityBasic({
+      authSessionId,
+      facilityInformation: {
+        facilityName: hfrForm.facilityName,
+        ownershipCode: hfrForm.ownershipCode,
+        systemOfMedicineCode: hfrForm.systemOfMedicineCode,
+        facilityTypeCode: hfrForm.facilityTypeCode,
+        facilityAddressDetails: {
+          stateLGDCode: hfrForm.stateLGDCode,
+          districtLGDCode: hfrForm.districtLGDCode,
+          addressLine1: hfrForm.addressLine1,
+          pincode: hfrForm.pincode
+        }
+      }
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'HFR Step 1 (basic info) failed.');
+      return;
+    }
+    setHfrTrackingId(res.body.trackingId || '');
+    setHfrStep(2);
+    setStatusMessage(`HFR Step 1 saved (trackingId: ${res.body.trackingId}).`);
+    await refreshAll();
+  }
+
+  async function handleHfrAdditional() {
+    if (!hfrTrackingId) return;
+    setBusy(true);
+    setErrorMessage('');
+    const res = await api.updateM4FacilityAdditional({ trackingId: hfrTrackingId, generalInformation: {} });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'HFR Step 2 (additional info) failed.');
+      return;
+    }
+    setHfrStep(3);
+    setStatusMessage(`HFR Step 2 saved for ${hfrTrackingId}.`);
+    await refreshAll();
+  }
+
+  async function handleHfrDetailed() {
+    if (!hfrTrackingId) return;
+    setBusy(true);
+    setErrorMessage('');
+    const res = await api.updateM4FacilityDetailed({
+      trackingId: hfrTrackingId,
+      specialities: hfrForm.specialities.split(',').map((s) => s.trim()).filter(Boolean)
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'HFR Step 3 (detailed info) failed.');
+      return;
+    }
+    setHfrStep(4);
+    setStatusMessage(`HFR Step 3 saved for ${hfrTrackingId}. Ready to submit.`);
+    await refreshAll();
+  }
+
+  async function handleHfrSubmit() {
+    if (!authSessionId || !hfrTrackingId) return;
+    setBusy(true);
+    setErrorMessage('');
+    const res = await api.submitM4Facility({
+      authSessionId,
+      trackingId: hfrTrackingId,
+      sourceOfInformation: hfrForm.sourceOfInformation
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'HFR Step 4 (submit) failed.');
+      return;
+    }
+    setCreatedFacilityId(res.body.facilityId || '');
+    setStatusMessage(`HFR Facility submitted. Facility ID: ${res.body.facilityId || 'pending'}.`);
+    await refreshAll();
+  }
+
+  async function handleLinkProfToFacility(e) {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMessage('');
+    const res = await api.linkM4ProfessionalToFacility(profLinkForm);
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMessage(res.body?.error || 'Local professional-facility link failed.');
+      return;
+    }
+    setStatusMessage(`Linked HPID ${profLinkForm.hprIdNumber} to Facility ${profLinkForm.facilityId} (local CHIP association).`);
     await refreshAll();
   }
 
@@ -203,11 +358,85 @@ export default function M4RegistryPanel({ api = defaultApi }) {
         {hprLookupResult && (
           <pre className="json-preview">{JSON.stringify(hprLookupResult, null, 2)}</pre>
         )}
+
+        <form className="form-grid" onSubmit={handleRegisterProfessional} style={{ marginTop: '1rem' }}>
+          <label>
+            HPR Session ID
+            <input value={authSessionId} onChange={(e) => setAuthSessionId(e.target.value)} placeholder="From HPR Login" required />
+          </label>
+          <label>
+            Professional Full Name
+            <input value={profForm.fullName} onChange={(e) => setProfForm({ ...profForm, fullName: e.target.value })} required />
+          </label>
+          <label>
+            Category
+            <select value={profForm.categoryCode} onChange={(e) => setProfForm({ ...profForm, categoryCode: e.target.value })}>
+              <option value="1">Doctor (1)</option>
+              <option value="2">Nurse (2)</option>
+              <option value="3">Pharmacist (3)</option>
+            </select>
+          </label>
+          <label>
+            Council &amp; Reg. No.
+            <input
+              placeholder="Reg No"
+              value={profForm.registrationNumber}
+              onChange={(e) => setProfForm({ ...profForm, registrationNumber: e.target.value })}
+              required
+            />
+          </label>
+          <div className="actions">
+            <button type="submit" disabled={busy}>Register HPR Professional</button>
+          </div>
+        </form>
       </section>
 
       <section className="card">
-        <h2>2. HFR Facility Lookup &amp; Bridge Linkage</h2>
-        <form className="form-grid" onSubmit={handleSearchFacilities}>
+        <h2>2. HFR 4-Step Facility Onboarding &amp; Bridge Linkage</h2>
+        <p className="muted">
+          Onboarding Step: {hfrStep}/4 {hfrTrackingId ? `| Tracking ID: ${hfrTrackingId}` : ''}{' '}
+          {createdFacilityId ? `| Facility ID: ${createdFacilityId}` : ''}
+        </p>
+        <form className="form-grid" onSubmit={handleHfrBasic}>
+          <label>
+            Facility Name
+            <input value={hfrForm.facilityName} onChange={(e) => setHfrForm({ ...hfrForm, facilityName: e.target.value })} required />
+          </label>
+          <label>
+            Address Line 1
+            <input value={hfrForm.addressLine1} onChange={(e) => setHfrForm({ ...hfrForm, addressLine1: e.target.value })} required />
+          </label>
+          <label>
+            Pincode
+            <input value={hfrForm.pincode} onChange={(e) => setHfrForm({ ...hfrForm, pincode: e.target.value })} required />
+          </label>
+          <label>
+            Specialities (comma-separated)
+            <input value={hfrForm.specialities} onChange={(e) => setHfrForm({ ...hfrForm, specialities: e.target.value })} />
+          </label>
+          <div className="actions">
+            <button type="submit" disabled={busy}>Step 1: Basic Info</button>
+            <button type="button" className="secondary" disabled={busy || hfrStep < 2} onClick={handleHfrAdditional}>Step 2: Additional</button>
+            <button type="button" className="secondary" disabled={busy || hfrStep < 3} onClick={handleHfrDetailed}>Step 3: Detailed</button>
+            <button type="button" disabled={busy || hfrStep < 4} onClick={handleHfrSubmit}>Step 4: Submit Facility</button>
+          </div>
+        </form>
+
+        <form className="form-grid" onSubmit={handleLinkProfToFacility} style={{ marginTop: '1rem' }}>
+          <label>
+            14-digit HPID (Local CHIP Association)
+            <input value={profLinkForm.hprIdNumber} onChange={(e) => setProfLinkForm({ ...profLinkForm, hprIdNumber: e.target.value })} required />
+          </label>
+          <label>
+            Facility ID (IN...)
+            <input value={profLinkForm.facilityId} onChange={(e) => setProfLinkForm({ ...profLinkForm, facilityId: e.target.value })} required />
+          </label>
+          <div className="actions">
+            <button type="submit" className="secondary" disabled={busy}>Associate Locally (CHIP DB)</button>
+          </div>
+        </form>
+
+        <form className="form-grid" onSubmit={handleSearchFacilities} style={{ marginTop: '1rem' }}>
           <label>
             Search Facility Name
             <input

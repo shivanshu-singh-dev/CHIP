@@ -25,7 +25,8 @@ const EXPECTED_M1_TABLES = [
   'hpr_professionals',
   'hfr_facilities',
   'professional_facility_links',
-  'facility_bridge_links'
+  'facility_bridge_links',
+  'chip_operators'
 ];
 
 /**

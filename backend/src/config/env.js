@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
+import { parseMasterKey } from '../utils/keyVault.js';
 
 const ALLOWED_INTEGRATOR_TYPES = new Set(['unconfirmed', 'private', 'government']);
 const PLACEHOLDER_SECRETS = new Set([
@@ -48,16 +50,35 @@ export function buildConfig(env = process.env) {
   const rawDatabaseUrl = (env.DATABASE_URL || '').trim();
   const hasPlaceholderPassword = rawDatabaseUrl.includes('CHANGE_ME_LOCAL_DB_PASSWORD');
 
+  const nodeEnv = (env.NODE_ENV || 'development').trim();
   const abdmClientId = (env.ABDM_CLIENT_ID || '').trim();
   const abdmClientSecret = (env.ABDM_CLIENT_SECRET || '').trim();
 
+  const rawKeyEnc = (env.CHIP_KEY_ENCRYPTION_KEY || '').trim();
+  const parsedKeyEnc = parseMasterKey(rawKeyEnc);
+  // In non-production local dev/test, generate a process-local 32-byte key if unset so tests work without hardcoded keys;
+  // in production, require explicit CHIP_KEY_ENCRYPTION_KEY.
+  const keyEncryptionKey =
+    parsedKeyEnc || (nodeEnv !== 'production' ? crypto.createHash('sha256').update(`chip-local-${process.pid}-${REPO_ROOT}`).digest() : null);
+
+  const isNodeTestRunner = Boolean(env.NODE_TEST_CONTEXT);
+  const operatorAuthEnabled =
+    env.CHIP_OPERATOR_AUTH_ENABLED !== undefined && env.CHIP_OPERATOR_AUTH_ENABLED !== ''
+      ? String(env.CHIP_OPERATOR_AUTH_ENABLED).toLowerCase() === 'true'
+      : nodeEnv !== 'test' && !isNodeTestRunner;
+
   return {
-    nodeEnv: (env.NODE_ENV || 'development').trim(),
+    nodeEnv,
     port,
     frontendOrigin: (env.FRONTEND_ORIGIN || 'http://localhost:5173').trim(),
     databaseUrl: rawDatabaseUrl,
     databaseConfigured: Boolean(rawDatabaseUrl) && !hasPlaceholderPassword,
     pgSsl: String(env.PG_SSL || 'false').toLowerCase() === 'true',
+    requirePublicHttps: String(env.ABDM_REQUIRE_PUBLIC_HTTPS || 'false').toLowerCase() === 'true',
+    keyEncryptionKey,
+    keyEncryptionKeyConfigured: Boolean(parsedKeyEnc),
+    operatorAuthEnabled,
+    operatorSessionSecret: (env.CHIP_OPERATOR_SESSION_SECRET || '').trim(),
     abdm: {
       env: (env.ABDM_ENV || 'sandbox').trim(),
       gatewayBaseUrl: (env.ABDM_GATEWAY_BASE_URL || 'https://dev.abdm.gov.in').trim(),

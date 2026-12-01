@@ -21,18 +21,46 @@ export default function App({ api = defaultApi, fetcher = null }) {
   const [data, setData] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [activeSession, setActiveSession] = useState(null);
+  const [operatorInfo, setOperatorInfo] = useState(null);
+  const [opCreds, setOpCreds] = useState({ username: '', password: '' });
+  const [opError, setOpError] = useState('');
 
   async function refresh() {
     setState('pending');
     setErrorMessage('');
     try {
-      const result = await effectiveApi.loadFoundationStatus();
+      const [result, opRes] = await Promise.all([
+        effectiveApi.loadFoundationStatus(),
+        effectiveApi.getOperatorMe ? effectiveApi.getOperatorMe() : Promise.resolve(null)
+      ]);
       setData(result);
+      if (opRes?.ok) setOperatorInfo(opRes.body);
       setState('success');
     } catch {
       setErrorMessage('Unable to reach CHIP backend service.');
       setState('failed');
     }
+  }
+
+  async function handleOperatorAuth(e) {
+    e.preventDefault();
+    setOpError('');
+    const action = operatorInfo?.needsBootstrap ? effectiveApi.registerOperator : effectiveApi.loginOperator;
+    const res = await action({ username: opCreds.username, password: opCreds.password });
+    if (!res.ok) {
+      setOpError(res.body?.error || 'Operator authentication failed.');
+      return;
+    }
+    if (operatorInfo?.needsBootstrap) {
+      await effectiveApi.loginOperator({ username: opCreds.username, password: opCreds.password });
+    }
+    setOpCreds({ username: '', password: '' });
+    await refresh();
+  }
+
+  async function handleOperatorLogout() {
+    await effectiveApi.logoutOperator?.();
+    await refresh();
   }
 
   useEffect(() => {
@@ -80,6 +108,47 @@ export default function App({ api = defaultApi, fetcher = null }) {
       {errorMessage ? (
         <section className="alert alert-error" role="alert">
           {errorMessage}
+        </section>
+      ) : null}
+
+      {operatorInfo?.authEnabled ? (
+        <section className="card" style={{ marginBottom: '1rem' }}>
+          {operatorInfo.authenticated ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>
+                <strong>Operator Session:</strong> {operatorInfo.operator?.username} ({operatorInfo.operator?.role})
+              </span>
+              <button type="button" className="secondary" onClick={handleOperatorLogout}>
+                Sign Out
+              </button>
+            </div>
+          ) : (
+            <form className="form-grid" onSubmit={handleOperatorAuth}>
+              <label>
+                {operatorInfo.needsBootstrap ? 'Bootstrap Admin Username' : 'Operator Username'}
+                <input
+                  value={opCreds.username}
+                  onChange={(e) => setOpCreds({ ...opCreds, username: e.target.value })}
+                  required
+                />
+              </label>
+              <label>
+                Password (min 8 chars)
+                <input
+                  type="password"
+                  value={opCreds.password}
+                  onChange={(e) => setOpCreds({ ...opCreds, password: e.target.value })}
+                  required
+                />
+              </label>
+              <div className="actions">
+                <button type="submit">
+                  {operatorInfo.needsBootstrap ? 'Create Admin & Sign In' : 'Sign In'}
+                </button>
+              </div>
+              {opError ? <p className="notice error">{opError}</p> : null}
+            </form>
+          )}
         </section>
       ) : null}
 

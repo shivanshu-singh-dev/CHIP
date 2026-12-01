@@ -11,6 +11,7 @@ import {
   isValidFacilityId,
   isValidHpid
 } from '../src/services/m4/nhprCrypto.js';
+import { createHprService } from '../src/services/m4/hprService.js';
 
 function startTestServer(app) {
   return new Promise((resolve) => {
@@ -292,4 +293,35 @@ test('Live PostgreSQL M4 end-to-end HP-ID auth, HPR registration, HFR 4-step onb
     await pool.query(`DELETE FROM hpr_auth_sessions WHERE txn_id = $1`, [txnId]);
     await pool.end();
   }
+});
+
+test('M4 loginWithPassword sends JSON hprId/password per NHPR /v1/auth/authPassword contract and rejects missing fields', async () => {
+  const config = buildConfig({
+    NODE_ENV: 'test',
+    ABDM_CLIENT_ID: 'cid',
+    ABDM_CLIENT_SECRET: 'csec'
+  });
+  let sentCall = null;
+  const hprService = createHprService({
+    config,
+    abdmFoundation: {
+      async callWithGatewayAuth(opts) {
+        sentCall = opts;
+        return { status: 200, data: { txnId: 'tx-pwd', token: 'jwt-1', hprIdNumber: '91123456789012' } };
+      }
+    },
+    registryRepository: {
+      async createAuthSession({ txnId }) { return { id: 'sess-1', txn_id: txnId }; },
+      async updateAuthSession() { return {}; }
+    }
+  });
+
+  await assert.rejects(() => hprService.loginWithPassword({ hprId: '', password: '' }), (err) => err.status === 400);
+
+  const res = await hprService.loginWithPassword({ hprId: 'doc@hpr.abdm', password: 'SecretPassword@1' });
+  assert.equal(sentCall.path, '/api/v1/auth/authPassword');
+  assert.equal(sentCall.body.hprId, 'doc@hpr.abdm');
+  assert.equal(sentCall.body.password, 'SecretPassword@1');
+  assert.equal(res.hasHprToken, true);
+  assert.equal(res.hprToken, undefined);
 });

@@ -9,10 +9,32 @@ function sanitizeAbhaNumberForV3(abhaNumber) {
 }
 
 function hashOtp(otp) {
-  return crypto.createHash('sha256').update(String(otp || '')).digest('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(otp || ''), salt, 32).toString('hex');
+  return `${salt}:${derived}`;
 }
 
-export function createHipService({ config, abdmFoundation, hipRepository, recordRepository, fetchImpl = fetch }) {
+function verifyOtpHash(otp, stored) {
+  if (!otp || typeof stored !== 'string' || !stored.includes(':')) {
+    return false;
+  }
+  const [salt, expectedHex] = stored.split(':');
+  if (!salt || !expectedHex) return false;
+  const actual = crypto.scryptSync(String(otp), salt, 32);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+export function createHipService({
+  config,
+  abdmFoundation,
+  hipRepository,
+  recordRepository,
+  fetchImpl = fetch,
+  otpGenerator = () => String(crypto.randomInt(100000, 1000000)),
+  otpDeliveryFn = null
+}) {
   function getReadiness() {
     const hipConfigured = Boolean(config.abdm.hipConfigured);
     const callbackConfigured = Boolean(config.abdm.bridgeCallbackUrl);
@@ -479,7 +501,7 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
       return { status: 'linked', requestId };
     },
 
-    async handleUserDiscover(body, inboundRequestId) {
+    async handleUserDiscover(body, inboundRequestId, inboundHiuId = null) {
       const { transactionId, patient = {} } = body || {};
       const abhaAddress = patient.id || '';
       const mobileIdent = [...(patient.verifiedIdentifiers || []), ...(patient.unverifiedIdentifiers || [])].find(
@@ -531,7 +553,7 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         await sendGatewayPost({
           path: '/api/hiecm/user-initiated-linking/v3/patient/care-context/on-discover',
           body: onDiscoverBody,
-          extraHeaders: { 'X-HIU-ID': config.abdm.hipId },
+          extraHeaders: inboundHiuId ? { 'X-HIU-ID': inboundHiuId } : {},
           operationType: 'm2_user_on_discover',
           requestId
         }).catch(() => null);
@@ -543,7 +565,8 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
     async handleUserLinkInit(body, inboundRequestId) {
       const { transactionId, abhaAddress, patient = [] } = body || {};
       const linkRefNumber = crypto.randomUUID();
-      const otp = '123456'; // Sandbox verification token for link confirm test flow
+      const otp = String(otpGenerator());
+      const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
       const requestId = crypto.randomUUID();
       const refs = patient.flatMap((p) => (p.careContexts || []).map((c) => c.referenceNumber));
 
@@ -555,8 +578,13 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         abhaAddress,
         careContextRefs: refs,
         status: 'answered',
-        otpCodeHash: hashOtp(otp)
+        otpCodeHash: hashOtp(otp),
+        otpExpiresAt
       });
+
+      if (typeof otpDeliveryFn === 'function') {
+        await otpDeliveryFn({ abhaAddress, linkRefNumber, otp, expiresAt: otpExpiresAt });
+      }
 
       const onInitBody = {
         transactionId,
@@ -566,7 +594,7 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
           meta: {
             communicationMedium: 'MOBILE',
             communicationHint: 'OTP',
-            communicationExpiry: new Date(Date.now() + 10 * 60 * 1000).toISOString()
+            communicationExpiry: otpExpiresAt
           }
         },
         response: { requestId: inboundRequestId || transactionId }
@@ -581,26 +609,37 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
         }).catch(() => null);
       }
 
-      return { requestId, linkRefNumber, onInitBody };
+      return { requestId, linkRefNumber, onInitBody, otpDeliveryConfigured: typeof otpDeliveryFn === 'function' };
     },
 
     async handleUserLinkConfirm(body, inboundRequestId) {
       const { confirmation = {} } = body || {};
-      const initReq = await hipRepository.getLinkRequestByLinkRef(confirmation.linkRefNumber);
-      if (!initReq) {
+      const otpResult = await hipRepository.verifyAndConsumeLinkOtp({
+        linkRefNumber: confirmation.linkRefNumber,
+        verifyHashFn: (storedHash) => verifyOtpHash(confirmation.token, storedHash)
+      });
+
+      if (otpResult.status === 'not_found') {
         const err = new Error('Unknown linkRefNumber.');
         err.status = 404;
         throw err;
       }
 
-      const otpMatches = initReq.otp_code_hash === hashOtp(confirmation.token);
+      const initReq = otpResult.row;
+      const otpMatches = otpResult.status === 'valid';
       const refs = Array.isArray(initReq.care_context_refs) ? initReq.care_context_refs : [];
       const requestId = crypto.randomUUID();
 
       let onConfirmBody;
       if (!otpMatches) {
+        const reasonMap = {
+          already_used: 'OTP token has already been used.',
+          expired: 'OTP token has expired.',
+          too_many_attempts: 'Maximum OTP verification attempts exceeded.',
+          invalid: 'Invalid OTP token.'
+        };
         onConfirmBody = {
-          error: { code: 'ABDM-1003', message: 'Invalid OTP token.' },
+          error: { code: 'ABDM-1003', message: reasonMap[otpResult.status] || 'Invalid OTP token.' },
           response: { requestId: inboundRequestId || requestId }
         };
       } else {
@@ -846,42 +885,83 @@ export function createHipService({ config, abdmFoundation, hipRepository, record
 
           statusResponses.push({
             careContextReference: rec.care_context_reference,
-            hiStatus: 'DELIVERED',
-            description: 'Encrypted FHIR bundle transferred'
+            hiStatus: pageOk ? 'DELIVERED' : 'ERRORED',
+            description: pageOk
+              ? 'Encrypted FHIR bundle transferred'
+              : 'Encrypted FHIR bundle delivery failed'
           });
         }
 
         await hipRepository.updateDataRequestStatus({
           transactionId,
-          status: allPagesPushed ? 'transferred' : 'acknowledged',
-          careContextStatuses: statusResponses
+          status: allPagesPushed ? 'transferred' : 'failed',
+          careContextStatuses: statusResponses,
+          ...(allPagesPushed
+            ? {}
+            : { errorCode: 'DATA_PUSH_FAILED', errorMessage: 'One or more encrypted data-push pages failed.' })
         });
 
+        let notifyStatus = 'skipped';
+        let notifyError = null;
         if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-          await sendGatewayPost({
-            path: '/api/hiecm/data-flow/v3/health-information/notify',
-            body: {
-              notification: {
-                consentId,
-                transactionId,
-                doneAt: new Date().toISOString(),
-                notifier: { type: 'HIP', id: config.abdm.hipId },
-                statusNotification: {
-                  sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
-                  hipId: config.abdm.hipId,
-                  statusResponses
-                }
-              }
-            },
-            operationType: 'm2_hi_transfer_notify',
-            requestId: crypto.randomUUID()
-          }).catch(() => null);
+          const existingDataReq = hipRepository.getDataRequestByTxnId
+            ? await hipRepository.getDataRequestByTxnId(transactionId).catch(() => null)
+            : null;
+          if (existingDataReq?.notify_status === 'sent') {
+            notifyStatus = 'sent';
+          } else {
+            try {
+              await sendGatewayPost({
+                path: '/api/hiecm/data-flow/v3/health-information/notify',
+                body: {
+                  notification: {
+                    consentId,
+                    transactionId,
+                    doneAt: new Date().toISOString(),
+                    notifier: { type: 'HIP', id: config.abdm.hipId },
+                    statusNotification: {
+                      sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
+                      hipId: config.abdm.hipId,
+                      statusResponses
+                    }
+                  }
+                },
+                operationType: 'm2_hi_transfer_notify',
+                requestId: crypto.randomUUID()
+              });
+              notifyStatus = 'sent';
+            } catch (notifyErr) {
+              notifyStatus = 'failed';
+              notifyError = notifyErr?.message || 'ABDM health-information notify failed';
+            }
+          }
+          if (hipRepository.updateDataRequestNotifyOutcome) {
+            await hipRepository.updateDataRequestNotifyOutcome({
+              transactionId,
+              notifyStatus,
+              notifyLastError: notifyError
+            }).catch(() => null);
+          }
         }
+
+        return {
+          transactionId,
+          sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
+          notifyStatus,
+          recordCount: records.length,
+          statusResponses,
+          onRequestBody,
+          encryptedTransferPayload,
+          encryptedTransferPayloads
+        };
       }
 
       return {
         transactionId,
-        recordCount: records.length,
+        sessionStatus: 'TRANSFERRED',
+        notifyStatus: 'skipped',
+        recordCount: 0,
+        statusResponses,
         onRequestBody,
         encryptedTransferPayload,
         encryptedTransferPayloads

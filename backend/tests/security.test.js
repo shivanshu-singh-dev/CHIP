@@ -16,6 +16,8 @@ import { createM2RecordService } from '../src/services/m2/recordService.js';
 import { createHiuService } from '../src/services/m3/hiuService.js';
 import { createUserSessionStore } from '../src/services/m1/userSessionStore.js';
 import { createEnrolmentSessionStore } from '../src/services/m1/enrolmentSessionStore.js';
+import { createDbPool } from '../src/db/pool.js';
+import { loadRootEnv } from '../src/config/env.js';
 
 function startTestServer(app) {
   return new Promise((resolve) => {
@@ -362,4 +364,78 @@ test('M2 createHealthRecord and M3 initiateHealthInfoRequest reject malformed da
       }),
     (err) => err.status === 400
   );
+});
+
+test('Operator auth protects /api/m1–/api/m4 routes with HttpOnly cookie while keeping /api/v3 callbacks & /api/m3/data-push separate', async (t) => {
+  loadRootEnv();
+  const baseConfig = buildConfig({
+    ...process.env,
+    NODE_ENV: 'test',
+    CHIP_OPERATOR_AUTH_ENABLED: 'true',
+    CHIP_OPERATOR_SESSION_SECRET: 'test-session-secret-32-chars-minimum',
+    ABDM_HIP_ID: 'IN2810014366'
+  });
+  if (!baseConfig.databaseConfigured) {
+    t.skip('DATABASE_URL not configured');
+    return;
+  }
+
+  const pool = createDbPool(baseConfig);
+  const app = createApp({ config: baseConfig, dbPool: pool });
+  const srv = await startTestServer(app);
+  const testUsername = `op_test_${crypto.randomUUID().slice(0, 8)}`;
+
+  try {
+    // 1. Unauthenticated operator request -> 401
+    const unauthRes = await fetch(`${srv.baseUrl}/api/m2/children`);
+    assert.equal(unauthRes.status, 401);
+
+    // 2. External ABDM callbacks & M3 data-push are NOT blocked by operator cookie auth
+    const cbRes = await fetch(`${srv.baseUrl}/api/v3/consent/request/hip/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-HIP-ID': 'IN2810014366' },
+      body: JSON.stringify({})
+    });
+    assert.equal(cbRes.status, 401); // 401 from missing ABDM Bearer, not OPERATOR_AUTH_REQUIRED
+    assert.equal((await cbRes.json()).code, undefined);
+
+    const dpRes = await fetch(`${srv.baseUrl}/api/m3/data-push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    assert.equal(dpRes.status, 400); // Reaches handler directly
+
+    // 3. Register / login operator via DB and verify authenticated access
+    const { hashOperatorPassword } = await import('../src/services/auth/operatorAuth.js');
+    await pool.query(
+      `INSERT INTO chip_operators (username, password_hash, role) VALUES ($1, $2, 'operator')`,
+      [testUsername, hashOperatorPassword('StrongPass123!')]
+    );
+
+    const badLogin = await fetch(`${srv.baseUrl}/api/operator/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: testUsername, password: 'WrongPassword' })
+    });
+    assert.equal(badLogin.status, 401);
+
+    const loginRes = await fetch(`${srv.baseUrl}/api/operator/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: testUsername, password: 'StrongPass123!' })
+    });
+    assert.equal(loginRes.status, 200);
+    const setCookie = loginRes.headers.get('set-cookie');
+    assert.ok(setCookie && setCookie.includes('HttpOnly'));
+
+    const authRes = await fetch(`${srv.baseUrl}/api/m2/children`, {
+      headers: { Cookie: setCookie.split(';')[0] }
+    });
+    assert.equal(authRes.status, 200);
+  } finally {
+    await srv.close();
+    await pool.query(`DELETE FROM chip_operators WHERE username = $1`, [testUsername]);
+    await pool.end();
+  }
 });
