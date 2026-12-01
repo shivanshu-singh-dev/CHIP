@@ -422,8 +422,15 @@ test('M2 handleUserDiscover sends caller X-HIU-ID (never HIP ID) and m2CallbackR
   });
 
   await hipService.handleUserDiscover({ transactionId: 'tx-1', patient: { id: 'a@sbx' } }, 'req-1', 'CALLER-HIU-99');
-  assert.equal(capturedHeaders['X-HIP-ID'], 'IN2810014366');
+  assert.equal(capturedHeaders['X-HIP-ID'], undefined);
   assert.equal(capturedHeaders['X-HIU-ID'], 'CALLER-HIU-99');
+  assert.ok(capturedHeaders['REQUEST-ID']);
+  assert.ok(capturedHeaders['TIMESTAMP']);
+  assert.equal(capturedHeaders['X-CM-ID'], 'sbx');
+
+  // Even when inbound X-HIU-ID mistakenly equals HIP ID or is absent, never populate X-HIU-ID with HIP ID
+  await hipService.handleUserDiscover({ transactionId: 'tx-2', patient: { id: 'a@sbx' } }, 'req-2', 'IN2810014366');
+  assert.equal(capturedHeaders['X-HIU-ID'], undefined);
 
   const app = createApp({ config });
   const srv = await startTestServer(app);

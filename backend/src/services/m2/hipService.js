@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { encryptHealthInformation } from './fideliusCrypto.js';
 import { validateDataPushUrl } from '../../utils/validation.js';
+import { createOutboundOutbox } from '../abdm/outboundOutbox.js';
 
 function sanitizeAbhaNumberForV3(abhaNumber) {
   const digits = String(abhaNumber || '').replace(/\D/g, '');
@@ -31,10 +32,13 @@ export function createHipService({
   abdmFoundation,
   hipRepository,
   recordRepository,
+  dbPool = null,
+  outboundOutbox = null,
   fetchImpl = fetch,
   otpGenerator = () => String(crypto.randomInt(100000, 1000000)),
   otpDeliveryFn = null
 }) {
+  const outbox = outboundOutbox || createOutboundOutbox({ dbPool });
   function getReadiness() {
     const hipConfigured = Boolean(config.abdm.hipConfigured);
     const callbackConfigured = Boolean(config.abdm.bridgeCallbackUrl);
@@ -74,12 +78,23 @@ export function createHipService({
     return readiness;
   }
 
-  async function validateChildAbhaPolicy(childId, abhaAddress) {
+  async function validateChildAbhaPolicy(childId, abhaAddress, actor = null) {
     if (!childId) return null;
     const child = await recordRepository.getChildById(childId);
     if (!child) {
       const err = new Error('Child not found.');
       err.status = 404;
+      throw err;
+    }
+    if (
+      actor &&
+      actor.role !== 'admin' &&
+      child.created_by_operator_id &&
+      child.created_by_operator_id !== actor.operatorId
+    ) {
+      const err = new Error('Forbidden: you do not have access to this child record.');
+      err.status = 403;
+      err.code = 'RECORD_ACCESS_DENIED';
       throw err;
     }
     if (
@@ -98,22 +113,71 @@ export function createHipService({
     return child;
   }
 
-  async function sendGatewayPost({ path, body, extraHeaders = {}, operationType, requestId }) {
+  async function sendGatewayPost({
+    path,
+    body,
+    extraHeaders = {},
+    operationType,
+    requestId,
+    includeHipHeader = false
+  }) {
+    const headers = {
+      'REQUEST-ID': requestId,
+      TIMESTAMP: new Date().toISOString(),
+      'X-CM-ID': config.abdm.cmId,
+      ...(includeHipHeader && config.abdm.hipId ? { 'X-HIP-ID': config.abdm.hipId } : {}),
+      ...extraHeaders
+    };
     return abdmFoundation.callWithGatewayAuth({
       baseUrl: config.abdm.gatewayBaseUrl,
       path,
       method: 'POST',
-      headers: {
-        'REQUEST-ID': requestId,
-        TIMESTAMP: new Date().toISOString(),
-        'X-CM-ID': config.abdm.cmId,
-        'X-HIP-ID': config.abdm.hipId,
-        ...extraHeaders
-      },
+      headers,
       body,
       operationType,
       milestone: 'M2'
     });
+  }
+
+  async function dispatchTrackedAck({
+    path,
+    body,
+    extraHeaders = {},
+    operationType,
+    requestId = crypto.randomUUID(),
+    correlationId = null,
+    includeHipHeader = false
+  }) {
+    if (!config.abdm.hipConfigured || !config.abdm.credentialsConfigured) {
+      return { ackStatus: 'skipped', ackRequestId: requestId, ackError: null };
+    }
+    const headersMeta = {
+      hasXHipId: Boolean(includeHipHeader && config.abdm.hipId),
+      hasXHiuId: Boolean(extraHeaders['X-HIU-ID'])
+    };
+    const res = await outbox.recordAndSend({
+      milestone: 'M2',
+      operationType,
+      targetPath: path,
+      requestId,
+      correlationId,
+      headersMeta,
+      payload: body,
+      sendFn: () =>
+        sendGatewayPost({
+          path,
+          body,
+          extraHeaders,
+          operationType,
+          requestId,
+          includeHipHeader
+        })
+    });
+    return {
+      ackStatus: res.status,
+      ackRequestId: requestId,
+      ackError: res.error || null
+    };
   }
 
   return {
@@ -137,7 +201,7 @@ export function createHipService({
       };
     },
 
-    async generateLinkToken({ childId, abhaAddress, abhaNumber, name, gender, yearOfBirth, forceRefresh = false }) {
+    async generateLinkToken({ childId, abhaAddress, abhaNumber, name, gender, yearOfBirth, forceRefresh = false }, actor = null) {
       const readiness = assertHipConfigured();
       if (!abhaAddress || !name || !gender || !yearOfBirth) {
         const err = new Error('abhaAddress, name, gender, and yearOfBirth are required.');
@@ -145,7 +209,7 @@ export function createHipService({
         throw err;
       }
 
-      await validateChildAbhaPolicy(childId, abhaAddress);
+      await validateChildAbhaPolicy(childId, abhaAddress, actor);
 
       if (!forceRefresh) {
         const existing = await hipRepository.findActiveLinkToken({
@@ -209,7 +273,8 @@ export function createHipService({
           path: '/api/hiecm/v3/token/generate-token',
           body: payload,
           operationType: 'm2_generate_link_token',
-          requestId
+          requestId,
+          includeHipHeader: true
         });
         await hipRepository.updateLinkRequest({
           requestId,
@@ -240,7 +305,7 @@ export function createHipService({
       }
     },
 
-    async linkCareContexts({ childId, abhaAddress, abhaNumber, careContextReferences }) {
+    async linkCareContexts({ childId, abhaAddress, abhaNumber, careContextReferences }, actor = null) {
       const readiness = assertHipConfigured();
       if (!abhaAddress || !Array.isArray(careContextReferences) || careContextReferences.length === 0) {
         const err = new Error('abhaAddress and at least one careContextReferences item are required.');
@@ -248,7 +313,7 @@ export function createHipService({
         throw err;
       }
 
-      const child = await validateChildAbhaPolicy(childId, abhaAddress);
+      const child = await validateChildAbhaPolicy(childId, abhaAddress, actor);
       const tokenRow = await hipRepository.findActiveLinkToken({
         abhaAddress,
         hipId: config.abdm.hipId
@@ -309,7 +374,8 @@ export function createHipService({
           body,
           extraHeaders: { 'X-LINK-TOKEN': tokenRow.link_token },
           operationType: 'm2_hip_link_carecontext',
-          requestId
+          requestId,
+          includeHipHeader: true
         });
         await hipRepository.updateCareContextsLinkStatus({
           referenceNumbers: careContextReferences,
@@ -372,7 +438,8 @@ export function createHipService({
           }
         },
         operationType: 'm2_link_context_notify',
-        requestId
+        requestId,
+        includeHipHeader: true
       });
 
       await hipRepository.updateLinkRequest({
@@ -541,7 +608,7 @@ export function createHipService({
                 hiType,
                 count: items.length
               })),
-              matchedBy: [contexts[0].child_abha_number ? 'ABHA' : 'MOBILE']
+              matchedBy: [contexts[0].child_abha_number ? 'ABHA_NUMBER' : 'MOBILE']
             }
           : {
               error: { code: 'ABDM-1001', message: 'No matching unlinked care contexts found.' }
@@ -549,21 +616,39 @@ export function createHipService({
         response: { requestId: inboundRequestId || transactionId }
       };
 
-      if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-        await sendGatewayPost({
-          path: '/api/hiecm/user-initiated-linking/v3/patient/care-context/on-discover',
-          body: onDiscoverBody,
-          extraHeaders: inboundHiuId ? { 'X-HIU-ID': inboundHiuId } : {},
-          operationType: 'm2_user_on_discover',
-          requestId
-        }).catch(() => null);
-      }
+      // ABDM v3 on-discover uses REQUEST-ID, TIMESTAMP, X-CM-ID, and requester X-HIU-ID (never populate X-HIU-ID with HIP ID)
+      const safeHiuId =
+        typeof inboundHiuId === 'string' && inboundHiuId.trim() && inboundHiuId.trim() !== config.abdm.hipId
+          ? inboundHiuId.trim()
+          : null;
 
-      return { requestId, matchedCount: contexts.length, onDiscoverBody };
+      const ackResult = await dispatchTrackedAck({
+        path: '/api/hiecm/user-initiated-linking/v3/patient/care-context/on-discover',
+        body: onDiscoverBody,
+        extraHeaders: safeHiuId ? { 'X-HIU-ID': safeHiuId } : {},
+        operationType: 'm2_user_on_discover',
+        requestId,
+        correlationId: transactionId || inboundRequestId,
+        includeHipHeader: false
+      });
+
+      return {
+        requestId,
+        matchedCount: contexts.length,
+        onDiscoverBody,
+        ackStatus: ackResult.ackStatus,
+        ackError: ackResult.ackError
+      };
     },
 
     async handleUserLinkInit(body, inboundRequestId) {
       const { transactionId, abhaAddress, patient = [] } = body || {};
+      if (!transactionId || !abhaAddress) {
+        const err = new Error('transactionId and abhaAddress are required.');
+        err.status = 400;
+        throw err;
+      }
+
       const linkRefNumber = crypto.randomUUID();
       const otp = String(otpGenerator());
       const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -600,20 +685,32 @@ export function createHipService({
         response: { requestId: inboundRequestId || transactionId }
       };
 
-      if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-        await sendGatewayPost({
-          path: '/api/hiecm/user-initiated-linking/v3/link/care-context/on-init',
-          body: onInitBody,
-          operationType: 'm2_user_on_init',
-          requestId
-        }).catch(() => null);
-      }
+      const ackResult = await dispatchTrackedAck({
+        path: '/api/hiecm/user-initiated-linking/v3/link/care-context/on-init',
+        body: onInitBody,
+        operationType: 'm2_user_on_init',
+        requestId,
+        correlationId: transactionId,
+        includeHipHeader: false
+      });
 
-      return { requestId, linkRefNumber, onInitBody, otpDeliveryConfigured: typeof otpDeliveryFn === 'function' };
+      return {
+        requestId,
+        linkRefNumber,
+        onInitBody,
+        otpDeliveryConfigured: typeof otpDeliveryFn === 'function',
+        ackStatus: ackResult.ackStatus,
+        ackError: ackResult.ackError
+      };
     },
 
     async handleUserLinkConfirm(body, inboundRequestId) {
       const { confirmation = {} } = body || {};
+      if (!confirmation.linkRefNumber) {
+        const err = new Error('confirmation.linkRefNumber is required.');
+        err.status = 400;
+        throw err;
+      }
       const otpResult = await hipRepository.verifyAndConsumeLinkOtp({
         linkRefNumber: confirmation.linkRefNumber,
         verifyHashFn: (storedHash) => verifyOtpHash(confirmation.token, storedHash)
@@ -675,16 +772,22 @@ export function createHipService({
         status: otpMatches ? 'answered' : 'refused'
       });
 
-      if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-        await sendGatewayPost({
-          path: '/api/hiecm/user-initiated-linking/v3/link/care-context/on-confirm',
-          body: onConfirmBody,
-          operationType: 'm2_user_on_confirm',
-          requestId
-        }).catch(() => null);
-      }
+      const ackResult = await dispatchTrackedAck({
+        path: '/api/hiecm/user-initiated-linking/v3/link/care-context/on-confirm',
+        body: onConfirmBody,
+        operationType: 'm2_user_on_confirm',
+        requestId,
+        correlationId: initReq.transaction_id || confirmation.linkRefNumber,
+        includeHipHeader: false
+      });
 
-      return { requestId, confirmed: otpMatches, onConfirmBody };
+      return {
+        requestId,
+        confirmed: otpMatches,
+        onConfirmBody,
+        ackStatus: ackResult.ackStatus,
+        ackError: ackResult.ackError
+      };
     },
 
     async handleConsentNotify(body, inboundRequestId) {
@@ -722,23 +825,34 @@ export function createHipService({
         }
       };
 
-      if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-        await sendGatewayPost({
-          path: '/api/hiecm/consent/v3/request/hip/on-notify',
-          body: onNotifyBody,
-          operationType: 'm2_consent_hip_on_notify',
-          requestId: crypto.randomUUID()
-        }).catch(() => null);
-      }
+      const ackResult = await dispatchTrackedAck({
+        path: '/api/hiecm/consent/v3/request/hip/on-notify',
+        body: onNotifyBody,
+        operationType: 'm2_consent_hip_on_notify',
+        requestId: crypto.randomUUID(),
+        correlationId: consentId,
+        includeHipHeader: false
+      });
 
-      return { consent, onNotifyBody };
+      return {
+        consent,
+        onNotifyBody,
+        ackStatus: ackResult.ackStatus,
+        ackError: ackResult.ackError
+      };
     },
 
     async handleHealthInfoRequest(body, inboundRequestId) {
       const { transactionId, hiRequest = {} } = body || {};
       const consentId = hiRequest.consent?.id;
-      if (!transactionId || !consentId || !hiRequest.dataPushUrl || !hiRequest.keyMaterial) {
-        const err = new Error('transactionId, consent.id, dataPushUrl, and keyMaterial are required.');
+      if (
+        !transactionId ||
+        !consentId ||
+        !hiRequest.dataPushUrl ||
+        !hiRequest.keyMaterial?.dhPublicKey?.keyValue ||
+        !hiRequest.keyMaterial?.nonce
+      ) {
+        const err = new Error('transactionId, consent.id, dataPushUrl, and keyMaterial (with dhPublicKey.keyValue and nonce) are required.');
         err.status = 400;
         throw err;
       }
@@ -782,6 +896,27 @@ export function createHipService({
         throw err;
       }
 
+      const existingDataReq = hipRepository.getDataRequestByTxnId
+        ? await hipRepository.getDataRequestByTxnId(transactionId).catch(() => null)
+        : null;
+      if (existingDataReq?.status === 'transferred' && existingDataReq?.notify_status === 'sent') {
+        const prevStatuses = Array.isArray(existingDataReq.care_context_statuses)
+          ? existingDataReq.care_context_statuses
+          : [];
+        return {
+          transactionId,
+          sessionStatus: 'TRANSFERRED',
+          notifyStatus: 'sent',
+          duplicate: true,
+          recordCount: prevStatuses.length,
+          deliveredCount: prevStatuses.filter((s) => s.hiStatus === 'DELIVERED').length,
+          failedCount: 0,
+          partialTransfer: false,
+          statusResponses: prevStatuses,
+          ackStatus: 'sent'
+        };
+      }
+
       await hipRepository.createDataRequest({
         transactionId,
         requestId: inboundRequestId || crypto.randomUUID(),
@@ -802,19 +937,41 @@ export function createHipService({
         }
       };
 
+      const onReqAck = await dispatchTrackedAck({
+        path: '/api/hiecm/data-flow/v3/health-information/hip/on-request',
+        body: onRequestBody,
+        operationType: 'm2_hi_hip_on_request',
+        requestId: crypto.randomUUID(),
+        correlationId: transactionId,
+        includeHipHeader: false
+      });
+
+      if (onReqAck.ackStatus === 'failed') {
+        await hipRepository.updateDataRequestStatus({
+          transactionId,
+          status: 'failed',
+          errorCode: 'ON_REQUEST_ACK_FAILED',
+          errorMessage: onReqAck.ackError || 'Mandatory hip/on-request acknowledgement failed'
+        });
+        return {
+          transactionId,
+          sessionStatus: 'FAILED',
+          ackStatus: 'failed',
+          ackError: onReqAck.ackError,
+          notifyStatus: 'skipped',
+          recordCount: 0,
+          deliveredCount: 0,
+          failedCount: 0,
+          partialTransfer: false,
+          statusResponses: [],
+          onRequestBody
+        };
+      }
+
       await hipRepository.updateDataRequestStatus({
         transactionId,
         status: 'acknowledged'
       });
-
-      if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-        await sendGatewayPost({
-          path: '/api/hiecm/data-flow/v3/health-information/hip/on-request',
-          body: onRequestBody,
-          operationType: 'm2_hi_hip_on_request',
-          requestId: crypto.randomUUID()
-        }).catch(() => null);
-      }
 
       // Fetch FHIR bundles for consented care contexts, enforcing permitted hiTypes & date range
       const careContextRefs = Array.isArray(consent.care_context_refs) ? consent.care_context_refs : [];
@@ -834,11 +991,14 @@ export function createHipService({
       let encryptedTransferPayload = null;
       const encryptedTransferPayloads = [];
       const statusResponses = [];
+      let deliveredCount = 0;
+      let failedCount = 0;
+      let allPagesPushed = true;
 
       if (records.length > 0) {
         const hiuPub = hiRequest.keyMaterial?.dhPublicKey?.keyValue;
         const hiuNonce = hiRequest.keyMaterial?.nonce;
-        let allPagesPushed = true;
+        const pushTimeoutMs = config.abdm.dataPushTimeoutMs || 15000;
 
         // Encrypt & push one page per record so each entry has a matching fresh keyMaterial without GCM nonce reuse
         for (let pageIdx = 0; pageIdx < records.length; pageIdx += 1) {
@@ -869,103 +1029,166 @@ export function createHipService({
           }
 
           let pageOk = false;
+          let failDetail = 'Encrypted FHIR bundle delivery failed';
           try {
             const pushRes = await fetchImpl(safeDataPushUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(pagePayload)
+              body: JSON.stringify(pagePayload),
+              signal: AbortSignal.timeout(pushTimeoutMs)
             });
-            pageOk = pushRes.ok;
-          } catch {
+            pageOk = Boolean(pushRes?.ok);
+            if (!pageOk) {
+              failDetail = `Encrypted FHIR bundle delivery failed (HTTP ${pushRes?.status || 'error'})`;
+            }
+          } catch (pushErr) {
             pageOk = false;
+            failDetail =
+              pushErr?.name === 'TimeoutError' || pushErr?.name === 'AbortError'
+                ? 'Encrypted FHIR bundle delivery timed out'
+                : `Encrypted FHIR bundle delivery failed: ${pushErr?.message || 'network error'}`;
           }
-          if (!pageOk) {
+
+          if (pageOk) {
+            deliveredCount += 1;
+          } else {
+            failedCount += 1;
             allPagesPushed = false;
           }
 
           statusResponses.push({
             careContextReference: rec.care_context_reference,
             hiStatus: pageOk ? 'DELIVERED' : 'ERRORED',
-            description: pageOk
-              ? 'Encrypted FHIR bundle transferred'
-              : 'Encrypted FHIR bundle delivery failed'
+            description: pageOk ? 'Encrypted FHIR bundle transferred' : failDetail
           });
         }
+      }
 
-        await hipRepository.updateDataRequestStatus({
+      const partialTransfer = deliveredCount > 0 && failedCount > 0;
+
+      await hipRepository.updateDataRequestStatus({
+        transactionId,
+        status: allPagesPushed ? 'transferred' : 'failed',
+        careContextStatuses: statusResponses,
+        ...(allPagesPushed
+          ? {}
+          : {
+              errorCode: partialTransfer ? 'PARTIAL_DATA_PUSH_FAILED' : 'DATA_PUSH_FAILED',
+              errorMessage: partialTransfer
+                ? `${failedCount} of ${records.length} encrypted data-push page(s) failed.`
+                : 'All encrypted data-push pages failed.'
+            })
+      });
+
+      const notifyBody = {
+        notification: {
+          consentId,
           transactionId,
-          status: allPagesPushed ? 'transferred' : 'failed',
-          careContextStatuses: statusResponses,
-          ...(allPagesPushed
-            ? {}
-            : { errorCode: 'DATA_PUSH_FAILED', errorMessage: 'One or more encrypted data-push pages failed.' })
-        });
-
-        let notifyStatus = 'skipped';
-        let notifyError = null;
-        if (config.abdm.hipConfigured && config.abdm.credentialsConfigured) {
-          const existingDataReq = hipRepository.getDataRequestByTxnId
-            ? await hipRepository.getDataRequestByTxnId(transactionId).catch(() => null)
-            : null;
-          if (existingDataReq?.notify_status === 'sent') {
-            notifyStatus = 'sent';
-          } else {
-            try {
-              await sendGatewayPost({
-                path: '/api/hiecm/data-flow/v3/health-information/notify',
-                body: {
-                  notification: {
-                    consentId,
-                    transactionId,
-                    doneAt: new Date().toISOString(),
-                    notifier: { type: 'HIP', id: config.abdm.hipId },
-                    statusNotification: {
-                      sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
-                      hipId: config.abdm.hipId,
-                      statusResponses
-                    }
-                  }
-                },
-                operationType: 'm2_hi_transfer_notify',
-                requestId: crypto.randomUUID()
-              });
-              notifyStatus = 'sent';
-            } catch (notifyErr) {
-              notifyStatus = 'failed';
-              notifyError = notifyErr?.message || 'ABDM health-information notify failed';
-            }
-          }
-          if (hipRepository.updateDataRequestNotifyOutcome) {
-            await hipRepository.updateDataRequestNotifyOutcome({
-              transactionId,
-              notifyStatus,
-              notifyLastError: notifyError
-            }).catch(() => null);
+          doneAt: new Date().toISOString(),
+          notifier: { type: 'HIP', id: config.abdm.hipId },
+          statusNotification: {
+            sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
+            hipId: config.abdm.hipId,
+            statusResponses
           }
         }
+      };
 
-        return {
-          transactionId,
-          sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
-          notifyStatus,
-          recordCount: records.length,
-          statusResponses,
-          onRequestBody,
-          encryptedTransferPayload,
-          encryptedTransferPayloads
-        };
+      const notifyResult = await dispatchTrackedAck({
+        path: '/api/hiecm/data-flow/v3/health-information/notify',
+        body: notifyBody,
+        operationType: 'm2_hi_transfer_notify',
+        requestId: crypto.randomUUID(),
+        correlationId: transactionId,
+        includeHipHeader: false
+      });
+
+      const notifyStatus = notifyResult.ackStatus;
+      const notifyError = notifyResult.ackError;
+      if (notifyStatus !== 'skipped' && hipRepository.updateDataRequestNotifyOutcome) {
+        await hipRepository
+          .updateDataRequestNotifyOutcome({
+            transactionId,
+            notifyStatus,
+            notifyLastError: notifyError
+          })
+          .catch(() => null);
       }
 
       return {
         transactionId,
-        sessionStatus: 'TRANSFERRED',
-        notifyStatus: 'skipped',
-        recordCount: 0,
+        sessionStatus: allPagesPushed ? 'TRANSFERRED' : 'FAILED',
+        ackStatus: notifyStatus === 'failed' ? 'failed' : onReqAck.ackStatus,
+        ackError: notifyError || onReqAck.ackError || null,
+        notifyStatus,
+        notifyError,
+        recordCount: records.length,
+        deliveredCount,
+        failedCount,
+        partialTransfer,
         statusResponses,
         onRequestBody,
         encryptedTransferPayload,
         encryptedTransferPayloads
       };
+    },
+
+    async retryHealthInfoNotification(transactionId) {
+      assertHipConfigured();
+      const dataReq = await hipRepository.getDataRequestByTxnId(transactionId);
+      if (!dataReq) {
+        const err = new Error(`Unknown health information transactionId "${transactionId}".`);
+        err.status = 404;
+        throw err;
+      }
+      if (dataReq.notify_status === 'sent') {
+        return { transactionId, notifyStatus: 'sent', alreadyNotified: true };
+      }
+
+      const statusResponses = Array.isArray(dataReq.care_context_statuses)
+        ? dataReq.care_context_statuses
+        : [];
+      const allDelivered =
+        dataReq.status === 'transferred' && statusResponses.every((s) => s.hiStatus === 'DELIVERED');
+
+      const notifyBody = {
+        notification: {
+          consentId: dataReq.consent_id,
+          transactionId,
+          doneAt: new Date().toISOString(),
+          notifier: { type: 'HIP', id: config.abdm.hipId },
+          statusNotification: {
+            sessionStatus: allDelivered ? 'TRANSFERRED' : 'FAILED',
+            hipId: config.abdm.hipId,
+            statusResponses
+          }
+        }
+      };
+
+      const notifyResult = await dispatchTrackedAck({
+        path: '/api/hiecm/data-flow/v3/health-information/notify',
+        body: notifyBody,
+        operationType: 'm2_hi_transfer_notify_retry',
+        requestId: crypto.randomUUID(),
+        correlationId: transactionId,
+        includeHipHeader: false
+      });
+
+      if (hipRepository.updateDataRequestNotifyOutcome) {
+        await hipRepository.updateDataRequestNotifyOutcome({
+          transactionId,
+          notifyStatus: notifyResult.ackStatus,
+          notifyLastError: notifyResult.ackError
+        });
+      }
+
+      if (notifyResult.ackStatus === 'failed') {
+        const err = new Error(notifyResult.ackError || 'ABDM health-information notify retry failed.');
+        err.status = 502;
+        throw err;
+      }
+
+      return { transactionId, notifyStatus: notifyResult.ackStatus, alreadyNotified: false };
     }
   };
 }

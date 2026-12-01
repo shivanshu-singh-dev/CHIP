@@ -17,10 +17,13 @@ export function createM1ProfileRouter({ profileService }) {
 
   router.get('/m1/profile/abha', async (req, res, next) => {
     try {
-      const result = await profileService.fetchAndSyncAbhaProfile({
-        authSessionId: req.query.authSessionId || null,
-        enrolmentId: req.query.enrolmentId || null
-      });
+      const result = await profileService.fetchAndSyncAbhaProfile(
+        {
+          authSessionId: req.query.authSessionId || null,
+          enrolmentId: req.query.enrolmentId || null
+        },
+        req.operatorSession || null
+      );
       return res.status(200).json(result);
     } catch (err) {
       return handleRouteError(res, err, next);
@@ -29,9 +32,10 @@ export function createM1ProfileRouter({ profileService }) {
 
   router.get('/m1/guardians/:guardianId', requireUuidParam('guardianId'), async (req, res, next) => {
     try {
-      const result = await profileService.getGuardianSummary({
-        guardianId: req.params.guardianId
-      });
+      const result = await profileService.getGuardianSummary(
+        { guardianId: req.params.guardianId },
+        req.operatorSession || null
+      );
       return res.status(200).json(result);
     } catch (err) {
       return handleRouteError(res, err, next);
@@ -40,10 +44,13 @@ export function createM1ProfileRouter({ profileService }) {
 
   router.post('/m1/guardians/:guardianId/children', requireUuidParam('guardianId'), async (req, res, next) => {
     try {
-      const result = await profileService.registerChildForGuardian({
-        guardianId: req.params.guardianId,
-        ...(req.body || {})
-      });
+      const result = await profileService.registerChildForGuardian(
+        {
+          guardianId: req.params.guardianId,
+          ...(req.body || {})
+        },
+        req.operatorSession || null
+      );
       return res.status(result.created ? 201 : 200).json(result);
     } catch (err) {
       return handleRouteError(res, err, next);

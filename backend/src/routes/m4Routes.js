@@ -1,6 +1,8 @@
 import express from 'express';
 
-export function createM4Routes({ hprService, hfrService }) {
+const passThrough = (_req, _res, next) => next();
+
+export function createM4Routes({ hprService, hfrService, requireAdmin = passThrough }) {
   const router = express.Router();
 
   router.get('/readiness', (req, res) => {
@@ -157,7 +159,7 @@ export function createM4Routes({ hprService, hfrService }) {
     }
   });
 
-  router.post('/hfr/bridge-links', async (req, res, next) => {
+  router.post('/hfr/bridge-links', requireAdmin, async (req, res, next) => {
     try {
       const result = await hfrService.linkFacilityToBridges(req.body || {});
       res.status(200).json(result);

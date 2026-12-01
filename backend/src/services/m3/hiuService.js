@@ -4,6 +4,7 @@ import { validateFhirDocumentBundle } from '../fhir/bundleValidator.js';
 import { decryptHealthInformation, generateEphemeralKeyMaterial } from '../m2/fideliusCrypto.js';
 import { decryptAtRest, encryptAtRest } from '../../utils/keyVault.js';
 import { validateDataPushUrl } from '../../utils/validation.js';
+import { createOutboundOutbox } from '../abdm/outboundOutbox.js';
 
 export const ABDM_PURPOSE_CODES = {
   CAREMGT: 'Care Management',
@@ -32,7 +33,49 @@ function detectHiTypeFromBundle(bundle) {
   return comp.type?.text || comp.type?.coding?.[0]?.display || 'UnsupportedRecord';
 }
 
-export function createHiuService({ config, abdmFoundation, hiuRepository, recordRepository }) {
+function verifyConsentAssociation({ fhirBundle, hiType, careContextReference, artefact }) {
+  const allowedHiTypes = Array.isArray(artefact?.hi_types) ? artefact.hi_types : [];
+  if (allowedHiTypes.length > 0 && !allowedHiTypes.includes(hiType)) {
+    return {
+      ok: false,
+      reason: `HI type "${hiType}" is outside approved consent artefact scope (${allowedHiTypes.join(', ')}).`
+    };
+  }
+
+  const allowedContexts = Array.isArray(artefact?.care_contexts) ? artefact.care_contexts : [];
+  if (allowedContexts.length > 0 && careContextReference) {
+    const allowedRefs = allowedContexts
+      .map((c) => (typeof c === 'string' ? c : c?.careContextReference || c?.referenceNumber))
+      .filter(Boolean);
+    if (allowedRefs.length > 0 && !allowedRefs.includes(careContextReference)) {
+      return {
+        ok: false,
+        reason: `Care context "${careContextReference}" is outside approved consent artefact scope.`
+      };
+    }
+  }
+
+  const expectedPatientAbha = artefact?.patient_abha_address
+    ? String(artefact.patient_abha_address).trim().toLowerCase()
+    : null;
+  if (expectedPatientAbha && Array.isArray(fhirBundle?.entry)) {
+    const patientRes = fhirBundle.entry.find((e) => e?.resource?.resourceType === 'Patient')?.resource;
+    const abhaIdents = (patientRes?.identifier || [])
+      .filter((i) => typeof i?.value === 'string' && i.value.includes('@'))
+      .map((i) => i.value.trim().toLowerCase());
+    if (abhaIdents.length > 0 && !abhaIdents.includes(expectedPatientAbha)) {
+      return {
+        ok: false,
+        reason: 'Decrypted Patient ABHA identifier does not match consented patient.'
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+export function createHiuService({ config, abdmFoundation, hiuRepository, recordRepository, dbPool = null, outboundOutbox = null }) {
+  const outbox = outboundOutbox || createOutboundOutbox({ dbPool });
   function getReadiness() {
     const hiuConfigured = Boolean(config.abdm.hiuConfigured);
     const callbackConfigured = Boolean(config.abdm.bridgeCallbackUrl);
@@ -94,12 +137,12 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
   return {
     getReadiness,
 
-    async getDashboardState() {
+    async getDashboardState(actor = null) {
       const [consentRequests, artefacts, dataRequests, receivedRecords] = await Promise.all([
-        hiuRepository.listConsentRequests(),
+        hiuRepository.listConsentRequests(actor),
         hiuRepository.listArtefacts(),
         hiuRepository.listDataRequests(),
-        hiuRepository.listReceivedRecords()
+        hiuRepository.listReceivedRecords({}, actor)
       ]);
       return {
         readiness: getReadiness(),
@@ -110,15 +153,32 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
       };
     },
 
-    async listReceivedRecords(filters) {
-      return hiuRepository.listReceivedRecords(filters);
+    async listReceivedRecords(filters, actor = null) {
+      return hiuRepository.listReceivedRecords(filters, actor);
     },
 
-    async getReceivedRecord(id) {
+    async getReceivedRecord(id, actor = null, expectedChildId = null) {
       const rec = await hiuRepository.getReceivedRecordById(id);
       if (!rec) {
         const err = new Error('Received health record not found.');
         err.status = 404;
+        throw err;
+      }
+      if (expectedChildId && rec.child_id && rec.child_id !== expectedChildId) {
+        const err = new Error('Forbidden: record does not belong to specified child.');
+        err.status = 403;
+        err.code = 'RECORD_ACCESS_DENIED';
+        throw err;
+      }
+      if (
+        actor &&
+        actor.role !== 'admin' &&
+        rec.owner_operator_id &&
+        rec.owner_operator_id !== actor.operatorId
+      ) {
+        const err = new Error('Forbidden: you do not have access to this received health record.');
+        err.status = 403;
+        err.code = 'RECORD_ACCESS_DENIED';
         throw err;
       }
       return rec;
@@ -133,9 +193,10 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
       dateFrom,
       dateTo,
       requestExpiry,
+      consentExpiry = null,
       dataEraseAt = null,
       requesterName
-    }) {
+    }, actor = null) {
       const readiness = assertHiuConfigured();
 
       if (!patientAbhaAddress || !Array.isArray(hiTypes) || hiTypes.length === 0 || !dateFrom || !dateTo || !requestExpiry) {
@@ -162,10 +223,19 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
       const fromMs = new Date(dateFrom).getTime();
       const toMs = new Date(dateTo).getTime();
       const expMs = new Date(requestExpiry).getTime();
-      const effectiveEraseAt = dataEraseAt || requestExpiry;
+      const effectiveConsentExpiry = consentExpiry || dataEraseAt || requestExpiry;
+      const effectiveEraseAt = dataEraseAt || consentExpiry || requestExpiry;
+      const consentExpMs = new Date(effectiveConsentExpiry).getTime();
       const eraseMs = new Date(effectiveEraseAt).getTime();
-      if (Number.isNaN(fromMs) || Number.isNaN(toMs) || Number.isNaN(expMs) || Number.isNaN(eraseMs) || fromMs > toMs) {
-        const err = new Error('Invalid dateFrom, dateTo, requestExpiry, or dataEraseAt (dateFrom must be <= dateTo).');
+      if (
+        Number.isNaN(fromMs) ||
+        Number.isNaN(toMs) ||
+        Number.isNaN(expMs) ||
+        Number.isNaN(consentExpMs) ||
+        Number.isNaN(eraseMs) ||
+        fromMs > toMs
+      ) {
+        const err = new Error('Invalid dateFrom, dateTo, requestExpiry, consentExpiry, or dataEraseAt (dateFrom must be <= dateTo).');
         err.status = 400;
         throw err;
       }
@@ -175,12 +245,23 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         throw err;
       }
 
-      // Enforce Child vs Guardian ABHA boundary
+      // Enforce Child vs Guardian ABHA boundary & non-admin child ownership
       if (childId && recordRepository) {
         const child = await recordRepository.getChildById(childId);
         if (!child) {
           const err = new Error('Child not found.');
           err.status = 404;
+          throw err;
+        }
+        if (
+          actor &&
+          actor.role !== 'admin' &&
+          child.created_by_operator_id &&
+          child.created_by_operator_id !== actor.operatorId
+        ) {
+          const err = new Error('Forbidden: you do not have access to this child record.');
+          err.status = 403;
+          err.code = 'RECORD_ACCESS_DENIED';
           throw err;
         }
         if (
@@ -199,6 +280,12 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
 
       const requestId = crypto.randomUUID();
       const effectiveRequester = requesterName || config.abdm.hiuName;
+      const isoDateFrom = new Date(fromMs).toISOString();
+      const isoDateTo = new Date(toMs).toISOString();
+      const isoReqExpiry = new Date(expMs).toISOString();
+      const isoConsentExpiry = new Date(consentExpMs).toISOString();
+      const isoDataEraseAt = new Date(eraseMs).toISOString();
+
       await hiuRepository.createConsentRequest({
         childId,
         patientAbhaAddress,
@@ -208,10 +295,13 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         purposeCode,
         purposeText: ABDM_PURPOSE_CODES[purposeCode],
         hiTypes,
-        dateFrom: new Date(fromMs).toISOString(),
-        dateTo: new Date(toMs).toISOString(),
-        requestExpiry: new Date(expMs).toISOString(),
-        requestId
+        dateFrom: isoDateFrom,
+        dateTo: isoDateTo,
+        requestExpiry: isoReqExpiry,
+        consentExpiry: isoConsentExpiry,
+        dataEraseAt: isoDataEraseAt,
+        requestId,
+        createdByOperatorId: actor?.operatorId || null
       });
 
       const body = {
@@ -230,10 +320,10 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
           permission: {
             accessMode: 'VIEW',
             dateRange: {
-              from: new Date(fromMs).toISOString(),
-              to: new Date(toMs).toISOString()
+              from: isoDateFrom,
+              to: isoDateTo
             },
-            dataEraseAt: new Date(eraseMs).toISOString(),
+            dataEraseAt: isoDataEraseAt,
             frequency: { unit: 'HOUR', value: 1, repeats: 0 }
           }
         }
@@ -253,6 +343,13 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         return {
           status: 'accepted_waiting',
           requestId,
+          timestamps: {
+            dateFrom: isoDateFrom,
+            dateTo: isoDateTo,
+            requestExpiry: isoReqExpiry,
+            consentExpiry: isoConsentExpiry,
+            dataEraseAt: isoDataEraseAt
+          },
           warnings: readiness.warnings
         };
       } catch (err) {
@@ -346,6 +443,13 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         config.requirePublicHttps ? 'production' : config.nodeEnv
       );
 
+      if (config.keyEncryptionKeyInvalid) {
+        const err = new Error('Invalid CHIP_KEY_ENCRYPTION_KEY configuration: must be a 32-byte hex or base64 key.');
+        err.status = 500;
+        err.code = 'KEY_ENCRYPTION_KEY_INVALID';
+        throw err;
+      }
+
       const keyMaterial = generateEphemeralKeyMaterial();
       const privateKeyPem = keyMaterial.privateKey.export({ type: 'pkcs8', format: 'pem' });
       const encryptedPrivateKey = encryptAtRest(privateKeyPem, config.keyEncryptionKey);
@@ -361,7 +465,8 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         dateTo: effectiveTo,
         ephemeralPublicKey: keyMaterial.publicKeyBase64,
         ephemeralPrivateKeyPem: encryptedPrivateKey,
-        hiuNonce: keyMaterial.nonceBase64
+        hiuNonce: keyMaterial.nonceBase64,
+        keyExpiry
       });
 
       const body = {
@@ -371,7 +476,7 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
           dataPushUrl,
           keyMaterial: {
             cryptoAlg: 'ECDH',
-            curve: 'curve25519',
+            curve: 'Curve25519',
             dhPublicKey: {
               expiry: keyExpiry,
               parameters: 'Curve25519/32byte random key',
@@ -472,19 +577,41 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         ackList.push({ status: 'OK', consentId: consentRequestId });
       }
 
+      let ackStatus = 'skipped';
+      let ackError = null;
       if (config.abdm.hiuConfigured && config.abdm.credentialsConfigured) {
-        await sendGatewayPost({
-          path: '/api/hiecm/consent/v3/request/hiu/on-notify',
-          body: {
-            acknowledgement: ackList,
-            response: { requestId: inboundRequestId || crypto.randomUUID() }
-          },
+        const ackRequestId = crypto.randomUUID();
+        const notifyBody = {
+          acknowledgement: ackList,
+          response: { requestId: inboundRequestId || crypto.randomUUID() }
+        };
+        const outboxRes = await outbox.recordAndSend({
+          milestone: 'M3',
           operationType: 'm3_consent_hiu_on_notify',
-          requestId: crypto.randomUUID()
-        }).catch(() => null);
+          targetPath: '/api/hiecm/consent/v3/request/hiu/on-notify',
+          requestId: ackRequestId,
+          correlationId: consentRequestId,
+          headersMeta: { hasXHiuId: true },
+          payload: notifyBody,
+          sendFn: () =>
+            sendGatewayPost({
+              path: '/api/hiecm/consent/v3/request/hiu/on-notify',
+              body: notifyBody,
+              operationType: 'm3_consent_hiu_on_notify',
+              requestId: ackRequestId
+            })
+        });
+        ackStatus = outboxRes.status;
+        ackError = outboxRes.error || null;
       }
 
-      return { consentRequestId, status, artefactsStored: consentArtefacts.length };
+      return {
+        consentRequestId,
+        status,
+        artefactsStored: consentArtefacts.length,
+        ackStatus,
+        ackError
+      };
     },
 
     async handleConsentOnFetch(body) {
@@ -571,20 +698,57 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         throw err;
       }
 
+      const stages = {
+        payloadReceived: true,
+        decryption: false,
+        integrityVerification: false,
+        fhirParsing: false,
+        fhirValidation: false,
+        consentAssociation: false,
+        dbPersistence: false,
+        receiptNotification: 'skipped'
+      };
+
       const artefact = await hiuRepository.getArtefactById(dataReq.artefact_id);
       if (!artefact || artefact.status !== 'GRANTED') {
         await hiuRepository.updateDataRequestByTxnId({
           transactionId,
           txStatus: 'failed',
           errorCode: 'CONSENT_REVOKED_OR_INVALID',
-          errorMessage: `Consent artefact is ${artefact?.status || 'missing'}.`
+          errorMessage: `Consent artefact is ${artefact?.status || 'missing'}.`,
+          stageStatus: stages
         });
         const err = new Error(`Cannot accept data push: consent artefact is ${artefact?.status || 'missing'}.`);
         err.status = 403;
         throw err;
       }
 
-      await hiuRepository.updateDataRequestByTxnId({ transactionId, txStatus: 'data_received' });
+      if (artefact.data_erase_at && new Date(artefact.data_erase_at).getTime() <= Date.now()) {
+        await hiuRepository.updateDataRequestByTxnId({
+          transactionId,
+          txStatus: 'failed',
+          errorCode: 'CONSENT_EXPIRED',
+          errorMessage: 'Consent artefact dataEraseAt deadline has elapsed.',
+          stageStatus: stages
+        });
+        const err = new Error('Cannot accept data push: consent artefact has expired.');
+        err.status = 403;
+        err.code = 'CONSENT_EXPIRED';
+        throw err;
+      }
+
+      if (config.keyEncryptionKeyInvalid) {
+        const err = new Error('Invalid CHIP_KEY_ENCRYPTION_KEY configuration.');
+        err.status = 500;
+        err.code = 'KEY_ENCRYPTION_KEY_INVALID';
+        throw err;
+      }
+
+      await hiuRepository.updateDataRequestByTxnId({
+        transactionId,
+        txStatus: 'data_received',
+        stageStatus: stages
+      });
 
       const decryptedPem = decryptAtRest(dataReq.ephemeral_private_key_pem, config.keyEncryptionKey);
       const privateKey = crypto.createPrivateKey({
@@ -596,9 +760,17 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
       const statusResponses = [];
       const storedRecords = [];
       let allSucceeded = true;
+      let anyDecrypted = false;
+      let allChecksumOk = true;
+      let allParsed = true;
+      let allAssociated = true;
+      let allFhirValid = true;
+      let allPersisted = true;
 
       for (const entry of entries) {
+        let entryFailureStage = null;
         try {
+          // Stage 2: ECDH + AES-256-GCM decryption
           const plaintext = decryptHealthInformation({
             encryptedContentBase64: entry.content,
             hiuPrivateKey: privateKey,
@@ -606,16 +778,36 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
             hiuNonceBase64: dataReq.hiu_nonce,
             hipNonceBase64: keyMaterial.nonce
           });
+          anyDecrypted = true;
 
+          // Stage 3: Integrity checksum verification
           const md5 = crypto.createHash('md5').update(Buffer.from(plaintext, 'utf8')).digest('hex');
           const checksumVerified = entry.checksum ? entry.checksum.toLowerCase() === md5.toLowerCase() : true;
           if (!checksumVerified) {
+            allChecksumOk = false;
+            entryFailureStage = 'integrityVerification';
             throw new Error(`Checksum mismatch for careContext ${entry.careContextReference}`);
           }
 
-          const fhirBundle = JSON.parse(plaintext);
+          // Stage 4: JSON & FHIR bundle parsing
+          let fhirBundle;
+          try {
+            fhirBundle = JSON.parse(plaintext);
+          } catch {
+            allParsed = false;
+            entryFailureStage = 'fhirParsing';
+            throw new Error(`Malformed JSON payload for careContext ${entry.careContextReference}`);
+          }
+          if (!fhirBundle || fhirBundle.resourceType !== 'Bundle') {
+            allParsed = false;
+            entryFailureStage = 'fhirParsing';
+            throw new Error(`Payload for careContext ${entry.careContextReference} is not a FHIR Bundle`);
+          }
+
           const hiType = detectHiTypeFromBundle(fhirBundle);
           const supportedHiType = SUPPORTED_M2_HI_TYPES.includes(hiType);
+
+          // Stage 5: FHIR profile & resource validation
           const validation = supportedHiType
             ? validateFhirDocumentBundle(fhirBundle, hiType)
             : {
@@ -624,33 +816,61 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
                 warnings: [],
                 summary: { hiType }
               };
+          if (!supportedHiType || !validation.valid) {
+            allFhirValid = false;
+          }
 
-          const bundleSha256 = crypto.createHash('sha256').update(plaintext).digest('hex');
-          const saved = await hiuRepository.insertReceivedRecord({
-            hiuDataRequestId: dataReq.id,
-            transactionId,
-            artefactId: dataReq.artefact_id,
-            childId: dataReq.child_id,
-            careContextReference: entry.careContextReference,
-            hiType,
-            supportedHiType,
+          // Stage 6: Consent & patient association verification
+          const assoc = verifyConsentAssociation({
             fhirBundle,
-            fhirValid: validation.valid,
-            validationSummary: validation,
-            bundleSha256,
-            checksumVerified
+            hiType,
+            careContextReference: entry.careContextReference,
+            artefact
           });
+          if (!assoc.ok) {
+            allAssociated = false;
+          }
+
+          // Stage 7: Database persistence
+          const bundleSha256 = crypto.createHash('sha256').update(plaintext).digest('hex');
+          let saved = null;
+          try {
+            saved = await hiuRepository.insertReceivedRecord({
+              hiuDataRequestId: dataReq.id,
+              transactionId,
+              artefactId: dataReq.artefact_id,
+              childId: dataReq.child_id,
+              careContextReference: entry.careContextReference,
+              hiType,
+              supportedHiType,
+              fhirBundle,
+              fhirValid: validation.valid && assoc.ok,
+              validationSummary: {
+                ...validation,
+                consentAssociated: assoc.ok,
+                ...(assoc.ok ? {} : { associationError: assoc.reason })
+              },
+              bundleSha256,
+              checksumVerified
+            });
+          } catch (dbErr) {
+            allPersisted = false;
+            entryFailureStage = 'dbPersistence';
+            throw new Error(`Database persistence failed for ${entry.careContextReference}: ${dbErr.message}`);
+          }
 
           if (saved) storedRecords.push(saved);
 
-          if (!supportedHiType || !validation.valid) {
+          if (!supportedHiType || !validation.valid || !assoc.ok) {
             allSucceeded = false;
             statusResponses.push({
               careContextReference: entry.careContextReference,
               hiStatus: 'ERRORED',
-              description: !supportedHiType
-                ? `Unsupported hiType: ${hiType}`
-                : `FHIR validation failed: ${(validation.errors || []).join('; ').slice(0, 180)}`
+              description: !assoc.ok
+                ? assoc.reason
+                : !supportedHiType
+                  ? `Unsupported hiType: ${hiType}`
+                  : `FHIR validation failed: ${(validation.errors || []).join('; ').slice(0, 180)}`
             });
           } else {
             statusResponses.push({
@@ -661,6 +881,13 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
           }
         } catch (entryErr) {
           allSucceeded = false;
+          if (!entryFailureStage) {
+            allChecksumOk = false;
+            allParsed = false;
+            allFhirValid = false;
+            allAssociated = false;
+            allPersisted = false;
+          }
           statusResponses.push({
             careContextReference: entry.careContextReference || 'unknown',
             hiStatus: 'ERRORED',
@@ -669,11 +896,20 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         }
       }
 
-      // Record validation outcome before attempting ABDM receipt notify
+      stages.decryption = anyDecrypted;
+      stages.integrityVerification = anyDecrypted && allChecksumOk;
+      stages.fhirParsing = anyDecrypted && allChecksumOk && allParsed;
+      stages.fhirValidation = stages.fhirParsing && allFhirValid;
+      stages.consentAssociation = stages.fhirParsing && allAssociated;
+      stages.dbPersistence = stages.fhirParsing && allPersisted;
+
+      // Record explicit stage & validation outcome before attempting ABDM receipt notify
       await hiuRepository.updateDataRequestByTxnId({
         transactionId,
         txStatus: allSucceeded ? 'validated' : 'failed',
-        ...(allSucceeded ? {} : { errorCode: 'DECRYPT_OR_VALIDATE_ERROR', errorMessage: 'One or more entries failed' })
+        careContextStatuses: statusResponses,
+        stageStatus: stages,
+        ...(allSucceeded ? {} : { errorCode: 'DECRYPT_OR_VALIDATE_ERROR', errorMessage: 'One or more entries failed validation or association' })
       });
 
       if (allSucceeded && hiuRepository.eraseEphemeralPrivateKey) {
@@ -686,39 +922,52 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         if (dataReq.notify_status === 'sent') {
           notifyStatus = 'sent';
         } else {
-          try {
-            await sendGatewayPost({
-              path: '/api/hiecm/data-flow/v3/health-information/notify',
-              body: {
-                notification: {
-                  consentId: dataReq.artefact_id,
-                  transactionId,
-                  doneAt: new Date().toISOString(),
-                  notifier: { type: 'HIU', id: config.abdm.hiuId },
-                  statusNotification: {
-                    sessionStatus: allSucceeded ? 'RECEIVED' : 'FAILED',
-                    hipId: artefact.hip_id || 'UNKNOWN',
-                    statusResponses
-                  }
-                }
-              },
-              operationType: 'm3_hi_receipt_notify',
-              requestId: crypto.randomUUID()
-            });
-            notifyStatus = 'sent';
-          } catch (notifyErr) {
-            notifyStatus = 'failed';
-            notifyError = notifyErr?.message || 'ABDM receipt notify failed';
-          }
+          const notifyRequestId = crypto.randomUUID();
+          const notifyBody = {
+            notification: {
+              consentId: dataReq.artefact_id,
+              transactionId,
+              doneAt: new Date().toISOString(),
+              notifier: { type: 'HIU', id: config.abdm.hiuId },
+              statusNotification: {
+                sessionStatus: allSucceeded ? 'RECEIVED' : 'FAILED',
+                hipId: artefact.hip_id || 'UNKNOWN',
+                statusResponses
+              }
+            }
+          };
+
+          const outboxRes = await outbox.recordAndSend({
+            milestone: 'M3',
+            operationType: 'm3_hi_receipt_notify',
+            targetPath: '/api/hiecm/data-flow/v3/health-information/notify',
+            requestId: notifyRequestId,
+            correlationId: transactionId,
+            headersMeta: { hasXHiuId: true },
+            payload: notifyBody,
+            sendFn: () =>
+              sendGatewayPost({
+                path: '/api/hiecm/data-flow/v3/health-information/notify',
+                body: notifyBody,
+                operationType: 'm3_hi_receipt_notify',
+                requestId: notifyRequestId
+              })
+          });
+
+          notifyStatus = outboxRes.status;
+          notifyError = outboxRes.error || null;
+          stages.receiptNotification = notifyStatus;
 
           if (hiuRepository.updateDataRequestNotifyOutcome) {
-            await hiuRepository.updateDataRequestNotifyOutcome({
-              transactionId,
-              notifyStatus,
-              notifyLastError: notifyError,
-              txStatus: notifyStatus === 'sent' && allSucceeded ? 'notified' : null,
-              receiptNotifiedAt: notifyStatus === 'sent' ? new Date().toISOString() : null
-            }).catch(() => null);
+            await hiuRepository
+              .updateDataRequestNotifyOutcome({
+                transactionId,
+                notifyStatus,
+                notifyLastError: notifyError,
+                txStatus: notifyStatus === 'sent' && allSucceeded ? 'notified' : null,
+                receiptNotifiedAt: notifyStatus === 'sent' ? new Date().toISOString() : null
+              })
+              .catch(() => null);
           }
         }
       }
@@ -727,6 +976,8 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         transactionId,
         sessionStatus: allSucceeded ? 'RECEIVED' : 'FAILED',
         notifyStatus,
+        notifyError,
+        stages,
         storedCount: storedRecords.length,
         statusResponses
       };
@@ -748,49 +999,73 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         return { transactionId, notifyStatus: 'sent', alreadyNotified: true };
       }
       const artefact = await hiuRepository.getArtefactById(dataReq.artefact_id);
-      const recs = await hiuRepository.listReceivedRecords({ transactionId });
-      const allValid = recs.length > 0 && recs.every((r) => r.fhir_valid && r.supported_hi_type && r.checksum_verified);
-      const statusResponses = recs.map((r) => ({
-        careContextReference: r.care_context_reference,
-        hiStatus: r.fhir_valid && r.supported_hi_type && r.checksum_verified ? 'OK' : 'ERRORED',
-        description: r.fhir_valid ? 'Data received and FHIR validated' : 'FHIR validation failed'
-      }));
+      const savedCareContextStatuses =
+        Array.isArray(dataReq.care_context_statuses) && dataReq.care_context_statuses.length > 0
+          ? dataReq.care_context_statuses
+          : null;
 
-      try {
-        await sendGatewayPost({
-          path: '/api/hiecm/data-flow/v3/health-information/notify',
-          body: {
-            notification: {
-              consentId: dataReq.artefact_id,
-              transactionId,
-              doneAt: new Date().toISOString(),
-              notifier: { type: 'HIU', id: config.abdm.hiuId },
-              statusNotification: {
-                sessionStatus: allValid ? 'RECEIVED' : 'FAILED',
-                hipId: artefact?.hip_id || 'UNKNOWN',
-                statusResponses
-              }
-            }
-          },
-          operationType: 'm3_hi_receipt_notify_retry',
-          requestId: crypto.randomUUID()
-        });
-        await hiuRepository.updateDataRequestNotifyOutcome({
+      let statusResponses;
+      let allValid;
+      if (savedCareContextStatuses) {
+        statusResponses = savedCareContextStatuses;
+        allValid = statusResponses.length > 0 && statusResponses.every((s) => s.hiStatus === 'OK');
+      } else {
+        const recs = await hiuRepository.listReceivedRecords({ transactionId });
+        allValid = recs.length > 0 && recs.every((r) => r.fhir_valid && r.supported_hi_type && r.checksum_verified);
+        statusResponses = recs.map((r) => ({
+          careContextReference: r.care_context_reference,
+          hiStatus: r.fhir_valid && r.supported_hi_type && r.checksum_verified ? 'OK' : 'ERRORED',
+          description: r.fhir_valid ? 'Data received and FHIR validated' : 'FHIR validation failed'
+        }));
+      }
+
+      const retryReqId = crypto.randomUUID();
+      const notifyBody = {
+        notification: {
+          consentId: dataReq.artefact_id,
           transactionId,
-          notifyStatus: 'sent',
-          notifyLastError: null,
-          txStatus: allValid ? 'notified' : null,
-          receiptNotifiedAt: new Date().toISOString()
-        });
-        return { transactionId, notifyStatus: 'sent', alreadyNotified: false };
-      } catch (err) {
-        await hiuRepository.updateDataRequestNotifyOutcome({
-          transactionId,
-          notifyStatus: 'failed',
-          notifyLastError: err?.message || 'ABDM receipt notify retry failed'
-        });
+          doneAt: new Date().toISOString(),
+          notifier: { type: 'HIU', id: config.abdm.hiuId },
+          statusNotification: {
+            sessionStatus: allValid ? 'RECEIVED' : 'FAILED',
+            hipId: artefact?.hip_id || 'UNKNOWN',
+            statusResponses
+          }
+        }
+      };
+
+      const outboxRes = await outbox.recordAndSend({
+        milestone: 'M3',
+        operationType: 'm3_hi_receipt_notify_retry',
+        targetPath: '/api/hiecm/data-flow/v3/health-information/notify',
+        requestId: retryReqId,
+        correlationId: transactionId,
+        headersMeta: { hasXHiuId: true },
+        payload: notifyBody,
+        sendFn: () =>
+          sendGatewayPost({
+            path: '/api/hiecm/data-flow/v3/health-information/notify',
+            body: notifyBody,
+            operationType: 'm3_hi_receipt_notify_retry',
+            requestId: retryReqId
+          })
+      });
+
+      await hiuRepository.updateDataRequestNotifyOutcome({
+        transactionId,
+        notifyStatus: outboxRes.status,
+        notifyLastError: outboxRes.error || null,
+        txStatus: outboxRes.status === 'sent' && allValid ? 'notified' : null,
+        receiptNotifiedAt: outboxRes.status === 'sent' ? new Date().toISOString() : null
+      });
+
+      if (outboxRes.status === 'failed') {
+        const err = new Error(outboxRes.error || 'ABDM receipt notify retry failed.');
+        err.status = 502;
         throw err;
       }
+
+      return { transactionId, notifyStatus: outboxRes.status, alreadyNotified: false };
     }
   };
 }

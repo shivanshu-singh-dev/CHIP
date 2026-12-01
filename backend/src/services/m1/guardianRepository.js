@@ -71,7 +71,7 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
     return { id, persisted: true };
   }
 
-  async function upsertGuardianFromAbhaProfile({ profile, consentRecordId = null }) {
+  async function upsertGuardianFromAbhaProfile({ profile, consentRecordId = null, createdByOperatorId = null }) {
     const abhaNumber = profile?.ABHANumber || profile?.healthIdNumber || null;
     if (!abhaNumber) {
       throw new Error('ABHA profile did not include ABHANumber.');
@@ -102,9 +102,9 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
         `INSERT INTO guardians (
            id, abha_number, preferred_abha_address, full_name, gender,
            date_of_birth, dob_raw, mobile_masked, kyc_verified,
-           verification_status, abha_status, profile_synced_at
+           verification_status, abha_status, profile_synced_at, created_by_operator_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), $12)
          ON CONFLICT (abha_number) DO UPDATE SET
            preferred_abha_address = COALESCE(EXCLUDED.preferred_abha_address, guardians.preferred_abha_address),
            full_name = COALESCE(EXCLUDED.full_name, guardians.full_name),
@@ -113,6 +113,7 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
            dob_raw = COALESCE(EXCLUDED.dob_raw, guardians.dob_raw),
            mobile_masked = COALESCE(EXCLUDED.mobile_masked, guardians.mobile_masked),
            abha_status = COALESCE(EXCLUDED.abha_status, guardians.abha_status),
+           created_by_operator_id = COALESCE(guardians.created_by_operator_id, EXCLUDED.created_by_operator_id),
            profile_synced_at = NOW(),
            updated_at = NOW()
          RETURNING id, abha_number, preferred_abha_address, full_name`,
@@ -127,7 +128,8 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
           profile?.mobile || null,
           Boolean(profile?.kycVerified),
           profile?.verificationStatus || null,
-          profile?.abhaStatus || null
+          profile?.abhaStatus || null,
+          createdByOperatorId || null
         ]
       );
 
@@ -177,7 +179,8 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
     const guardianRes = await dbPool.query(
       `SELECT id, abha_number, preferred_abha_address, full_name, gender,
               date_of_birth, dob_raw, mobile_masked, kyc_verified,
-              verification_status, abha_status, profile_synced_at, created_at
+              verification_status, abha_status, profile_synced_at, created_at,
+              created_by_operator_id
        FROM guardians
        WHERE id = $1`,
       [guardianId]
@@ -210,7 +213,8 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
         kycVerified: g.kyc_verified,
         verificationStatus: g.verification_status,
         abhaStatus: g.abha_status,
-        profileSyncedAt: g.profile_synced_at
+        profileSyncedAt: g.profile_synced_at,
+        createdByOperatorId: g.created_by_operator_id || null
       },
       children: childrenRes.rows.map((c) => ({
         id: c.id,
@@ -232,7 +236,8 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
     fullName,
     dateOfBirth,
     gender,
-    relationship = 'parent_guardian'
+    relationship = 'parent_guardian',
+    createdByOperatorId = null
   }) {
     if (!dbPool) {
       const generatedCode =
@@ -257,12 +262,17 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
     try {
       await client.query('BEGIN');
 
-      const guardianCheck = await client.query('SELECT id FROM guardians WHERE id = $1', [
+      const guardianCheck = await client.query('SELECT id, created_by_operator_id FROM guardians WHERE id = $1', [
         guardianId
       ]);
       if (guardianCheck.rows.length === 0) {
         await client.query('ROLLBACK');
         return { guardianNotFound: true };
+      }
+      const ownerId = guardianCheck.rows[0].created_by_operator_id;
+      if (createdByOperatorId && ownerId && ownerId !== createdByOperatorId) {
+        await client.query('ROLLBACK');
+        return { guardianForbidden: true };
       }
 
       let childRow = null;
@@ -300,10 +310,10 @@ export function createGuardianRepository({ dbPool = null, logger = null } = {}) 
         const code =
           chipPatientCode || `CHIP-CH-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
         const inserted = await client.query(
-          `INSERT INTO children (id, chip_patient_code, full_name, date_of_birth, gender, child_abha_number)
-           VALUES ($1, $2, $3, $4::date, $5, NULL)
+          `INSERT INTO children (id, chip_patient_code, full_name, date_of_birth, gender, child_abha_number, created_by_operator_id)
+           VALUES ($1, $2, $3, $4::date, $5, NULL, $6)
            RETURNING id, chip_patient_code, full_name, date_of_birth, gender, child_abha_number`,
-          [newChildId, code, fullName, dateOfBirth, gender]
+          [newChildId, code, fullName, dateOfBirth, gender, createdByOperatorId || null]
         );
         childRow = inserted.rows[0];
         created = true;

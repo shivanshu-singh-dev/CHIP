@@ -1,7 +1,9 @@
 import express from 'express';
 import { isValidUuid, requireUuidParam } from '../utils/validation.js';
 
-export function createM3Routes({ hiuService }) {
+const passThrough = (_req, _res, next) => next();
+
+export function createM3Routes({ hiuService, requireAdmin = passThrough }) {
   const router = express.Router();
 
   router.get('/readiness', (req, res) => {
@@ -10,7 +12,7 @@ export function createM3Routes({ hiuService }) {
 
   router.get('/dashboard', async (req, res, next) => {
     try {
-      const state = await hiuService.getDashboardState();
+      const state = await hiuService.getDashboardState(req.operatorSession || null);
       res.json(state);
     } catch (err) {
       next(err);
@@ -19,7 +21,7 @@ export function createM3Routes({ hiuService }) {
 
   router.post('/consent-requests', async (req, res, next) => {
     try {
-      const result = await hiuService.initiateConsentRequest(req.body || {});
+      const result = await hiuService.initiateConsentRequest(req.body || {}, req.operatorSession || null);
       res.status(202).json(result);
     } catch (err) {
       next(err);
@@ -53,10 +55,13 @@ export function createM3Routes({ hiuService }) {
       if (req.query.childId && !isValidUuid(req.query.childId)) {
         return res.status(400).json({ error: 'Invalid childId query parameter: must be a valid UUID.' });
       }
-      const records = await hiuService.listReceivedRecords({
-        childId: req.query.childId,
-        transactionId: req.query.transactionId
-      });
+      const records = await hiuService.listReceivedRecords(
+        {
+          childId: req.query.childId,
+          transactionId: req.query.transactionId
+        },
+        req.operatorSession || null
+      );
       res.json({ records });
     } catch (err) {
       next(err);
@@ -65,7 +70,14 @@ export function createM3Routes({ hiuService }) {
 
   router.get('/received-records/:id', requireUuidParam('id'), async (req, res, next) => {
     try {
-      const record = await hiuService.getReceivedRecord(req.params.id);
+      if (req.query.childId && !isValidUuid(req.query.childId)) {
+        return res.status(400).json({ error: 'Invalid childId query parameter: must be a valid UUID.' });
+      }
+      const record = await hiuService.getReceivedRecord(
+        req.params.id,
+        req.operatorSession || null,
+        req.query.childId || null
+      );
       res.json({ record });
     } catch (err) {
       next(err);
@@ -91,7 +103,7 @@ export function createM3Routes({ hiuService }) {
     }
   });
 
-  router.post('/retention/cleanup', async (req, res, next) => {
+  router.post('/retention/cleanup', requireAdmin, async (req, res, next) => {
     try {
       const result = await hiuService.cleanupExpiredHealthInformation();
       res.status(200).json(result);

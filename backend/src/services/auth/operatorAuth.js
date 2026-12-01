@@ -65,6 +65,9 @@ export function createRateLimiter({ windowMs = 60_000, maxRequests = 120 } = {})
 
 export function createOperatorAuthService({ config, dbPool = null }) {
   const sessions = new Map();
+  if (config.nodeEnv === 'production' && config.operatorAuthEnabled && !config.operatorSessionSecret) {
+    throw new Error('CHIP_OPERATOR_SESSION_SECRET must be configured when running in production with operator auth enabled.');
+  }
   const signingSecret =
     config.operatorSessionSecret || crypto.randomBytes(32).toString('hex');
 
@@ -136,7 +139,9 @@ export function createOperatorAuthService({ config, dbPool = null }) {
 
   function revokeSessionFromRequest(req) {
     const cookies = parseCookies(req.headers?.cookie);
-    const sessionId = verifySignedSessionId(cookies[SESSION_COOKIE_NAME]);
+    const bearer = (req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+    const rawToken = cookies[SESSION_COOKIE_NAME] || bearer || null;
+    const sessionId = verifySignedSessionId(rawToken);
     if (sessionId) {
       sessions.delete(sessionId);
     }
@@ -160,7 +165,7 @@ export function createOperatorAuthService({ config, dbPool = null }) {
       err.status = 400;
       throw err;
     }
-    const allowedRoles = new Set(['admin', 'clinician', 'operator']);
+    const allowedRoles = new Set(['admin', 'clinician', 'operator', 'staff']);
     if (!allowedRoles.has(role)) {
       const err = new Error('Invalid role.');
       err.status = 400;

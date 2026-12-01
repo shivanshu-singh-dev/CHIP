@@ -25,15 +25,23 @@ export function createM2RecordRepository(pool) {
       return res.rows[0] || null;
     },
 
-    async listChildrenForM2() {
+    async listChildrenForM2(actor = null) {
       assertPool();
+      const params = [];
+      let whereClause = '';
+      if (actor && actor.role !== 'admin' && actor.operatorId) {
+        params.push(actor.operatorId);
+        whereClause = `WHERE (c.created_by_operator_id IS NULL OR c.created_by_operator_id = $1)`;
+      }
       const res = await pool.query(
         `SELECT c.id, c.chip_patient_code, c.full_name, c.date_of_birth, c.gender, c.child_abha_number,
                 g.id AS guardian_id, g.full_name AS guardian_name, g.preferred_abha_address AS guardian_abha_address
          FROM children c
          LEFT JOIN guardian_child_links gcl ON gcl.child_id = c.id AND gcl.is_primary = TRUE
          LEFT JOIN guardians g ON g.id = gcl.guardian_id
-         ORDER BY c.created_at DESC`
+         ${whereClause}
+         ORDER BY c.created_at DESC`,
+        params
       );
       return res.rows;
     },
@@ -55,7 +63,8 @@ export function createM2RecordRepository(pool) {
       fhirBundle,
       fhirProfile,
       validationSummary,
-      bundleSha256
+      bundleSha256,
+      createdByOperatorId = null
     }) {
       assertPool();
       const client = await pool.connect();
@@ -100,8 +109,8 @@ export function createM2RecordRepository(pool) {
           `INSERT INTO health_records (
             care_context_id, child_id, hi_type, title, recorded_at,
             practitioner_name, organization_name, clinical_data,
-            fhir_bundle, fhir_profile, fhir_valid, validation_summary, bundle_sha256
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13)
+            fhir_bundle, fhir_profile, fhir_valid, validation_summary, bundle_sha256, created_by_operator_id
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12::jsonb, $13, $14)
           RETURNING *`,
           [
             careContext.id,
@@ -116,7 +125,8 @@ export function createM2RecordRepository(pool) {
             fhirProfile,
             true,
             JSON.stringify(validationSummary || {}),
-            bundleSha256
+            bundleSha256,
+            createdByOperatorId || null
           ]
         );
 
@@ -130,7 +140,7 @@ export function createM2RecordRepository(pool) {
       }
     },
 
-    async listCareContexts({ childId, linkStatus } = {}) {
+    async listCareContexts({ childId, linkStatus } = {}, actor = null) {
       assertPool();
       const conditions = [];
       const params = [];
@@ -141,6 +151,10 @@ export function createM2RecordRepository(pool) {
       if (linkStatus) {
         params.push(linkStatus);
         conditions.push(`cc.link_status = $${params.length}`);
+      }
+      if (actor && actor.role !== 'admin' && actor.operatorId) {
+        params.push(actor.operatorId);
+        conditions.push(`(c.created_by_operator_id IS NULL OR c.created_by_operator_id = $${params.length})`);
       }
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const res = await pool.query(
@@ -157,7 +171,7 @@ export function createM2RecordRepository(pool) {
       return res.rows;
     },
 
-    async listHealthRecords({ childId, careContextId } = {}) {
+    async listHealthRecords({ childId, careContextId } = {}, actor = null) {
       assertPool();
       const conditions = [];
       const params = [];
@@ -168,6 +182,12 @@ export function createM2RecordRepository(pool) {
       if (careContextId) {
         params.push(careContextId);
         conditions.push(`hr.care_context_id = $${params.length}`);
+      }
+      if (actor && actor.role !== 'admin' && actor.operatorId) {
+        params.push(actor.operatorId);
+        conditions.push(
+          `(COALESCE(hr.created_by_operator_id, c.created_by_operator_id) IS NULL OR COALESCE(hr.created_by_operator_id, c.created_by_operator_id) = $${params.length})`
+        );
       }
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const res = await pool.query(
@@ -190,7 +210,8 @@ export function createM2RecordRepository(pool) {
       assertPool();
       const res = await pool.query(
         `SELECT hr.*, cc.reference_number AS care_context_reference, cc.display AS care_context_display,
-                cc.link_status, c.full_name AS child_name
+                cc.link_status, c.full_name AS child_name,
+                COALESCE(hr.created_by_operator_id, c.created_by_operator_id) AS owner_operator_id
          FROM health_records hr
          JOIN care_contexts cc ON cc.id = hr.care_context_id
          JOIN children c ON c.id = hr.child_id

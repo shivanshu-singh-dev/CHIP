@@ -2,7 +2,7 @@
 
 CHIP is a child health infrastructure platform prototype being built to integrate with India's **Ayushman Bharat Digital Mission (ABDM)** HIE-CM v3 sandbox across Milestones M1–M4.
 
-> **Status:** Milestones **M1–M4** are implemented and locally verified (Express backend, Swagger/OpenAPI `0.5.0`, native Windows PostgreSQL schema across 23 tables via migrations `001`–`005`, ABDM gateway/security layer, operator session authentication & RBAC, M1 ABHA enrolment/login/guardian–child link, M2 HIP clinical FHIR R4 records/linking/Fidelius transfer, M3 HIU consent/artefact/decryption/validation, M4 HPR/HFR/Bridge registry workflows, and redesigned clinical React UI). Live ABDM Sandbox API verification remains pending WombTo18 sandbox credentials, HFR/HIP/HIU/Bridge IDs, public HTTPS callback URL, and integrator classification confirmation. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
+> **Status:** Milestones **M1–M4** are implemented and locally verified (Express backend, Swagger/OpenAPI `0.5.0`, native Windows PostgreSQL schema across migrations `001`–`006` including outbox reliability and anti-IDOR ownership scoping, ABDM gateway/security layer, operator session authentication & RBAC, M1 ABHA enrolment/login/guardian–child link, M2 HIP clinical FHIR R4 records/linking/Fidelius transfer, M3 HIU consent/artefact/decryption/validation, M4 HPR/HFR/Bridge registry workflows, and redesigned clinical React UI). Live ABDM Sandbox API verification remains pending WombTo18 sandbox credentials, HFR/HIP/HIU/Bridge IDs, public HTTPS callback URL, and integrator classification confirmation. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
 
 ---
 

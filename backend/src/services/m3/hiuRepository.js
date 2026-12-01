@@ -21,15 +21,18 @@ export function createHiuRepository(pool) {
       dateFrom,
       dateTo,
       requestExpiry,
-      requestId
+      consentExpiry = null,
+      dataEraseAt = null,
+      requestId,
+      createdByOperatorId = null
     }) {
       assertPool();
       const res = await pool.query(
         `INSERT INTO hiu_consent_requests (
           child_id, patient_abha_address, hip_id, hiu_id, requester_name,
           purpose_code, purpose_text, hi_types, date_from, date_to, request_expiry,
-          request_id, consent_status, tx_status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, 'REQUESTED', 'sent')
+          consent_expiry, data_erase_at, request_id, consent_status, tx_status, created_by_operator_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, 'REQUESTED', 'sent', $15)
         RETURNING *`,
         [
           childId || null,
@@ -43,7 +46,10 @@ export function createHiuRepository(pool) {
           dateFrom,
           dateTo,
           requestExpiry,
-          requestId
+          consentExpiry || dataEraseAt || requestExpiry,
+          dataEraseAt || consentExpiry || requestExpiry,
+          requestId,
+          createdByOperatorId || null
         ]
       );
       return res.rows[0];
@@ -88,14 +94,22 @@ export function createHiuRepository(pool) {
       return res.rows[0] || null;
     },
 
-    async listConsentRequests() {
+    async listConsentRequests(actor = null) {
       assertPool();
+      const params = [];
+      let whereClause = '';
+      if (actor && actor.role !== 'admin' && actor.operatorId) {
+        params.push(actor.operatorId);
+        whereClause = `WHERE (cr.created_by_operator_id IS NULL OR cr.created_by_operator_id = $1)`;
+      }
       const res = await pool.query(
         `SELECT cr.*, c.full_name AS child_name
          FROM hiu_consent_requests cr
          LEFT JOIN children c ON c.id = cr.child_id
+         ${whereClause}
          ORDER BY cr.created_at DESC
-         LIMIT 50`
+         LIMIT 50`,
+        params
       );
       return res.rows;
     },
@@ -205,14 +219,15 @@ export function createHiuRepository(pool) {
       dateTo,
       ephemeralPublicKey,
       ephemeralPrivateKeyPem,
-      hiuNonce
+      hiuNonce,
+      keyExpiry = null
     }) {
       assertPool();
       const res = await pool.query(
         `INSERT INTO hiu_data_requests (
           artefact_id, child_id, request_id, data_push_url, date_from, date_to,
-          ephemeral_public_key, ephemeral_private_key_pem, hiu_nonce, tx_status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'sent')
+          ephemeral_public_key, ephemeral_private_key_pem, hiu_nonce, key_expiry, tx_status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sent')
         RETURNING *`,
         [
           artefactId,
@@ -223,7 +238,8 @@ export function createHiuRepository(pool) {
           dateTo,
           ephemeralPublicKey,
           ephemeralPrivateKeyPem,
-          hiuNonce
+          hiuNonce,
+          keyExpiry || null
         ]
       );
       return res.rows[0];
@@ -245,7 +261,15 @@ export function createHiuRepository(pool) {
       return res.rows[0] || null;
     },
 
-    async updateDataRequestByTxnId({ transactionId, txStatus, receiptNotifiedAt, errorCode, errorMessage }) {
+    async updateDataRequestByTxnId({
+      transactionId,
+      txStatus,
+      receiptNotifiedAt,
+      errorCode,
+      errorMessage,
+      careContextStatuses = null,
+      stageStatus = null
+    }) {
       assertPool();
       const res = await pool.query(
         `UPDATE hiu_data_requests
@@ -253,10 +277,20 @@ export function createHiuRepository(pool) {
              receipt_notified_at = COALESCE($3, receipt_notified_at),
              error_code = COALESCE($4, error_code),
              error_message = COALESCE($5, error_message),
+             care_context_statuses = COALESCE($6::jsonb, care_context_statuses),
+             stage_status = COALESCE($7::jsonb, stage_status),
              updated_at = NOW()
          WHERE transaction_id = $1
          RETURNING *`,
-        [transactionId, txStatus, receiptNotifiedAt || null, errorCode || null, errorMessage || null]
+        [
+          transactionId,
+          txStatus,
+          receiptNotifiedAt || null,
+          errorCode || null,
+          errorMessage || null,
+          careContextStatuses ? JSON.stringify(careContextStatuses) : null,
+          stageStatus ? JSON.stringify(stageStatus) : null
+        ]
       );
       return res.rows[0] || null;
     },
@@ -300,6 +334,7 @@ export function createHiuRepository(pool) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        // Never erase records while transfer processing or required receipt-notify retries are still pending.
         const recRes = await client.query(
           `UPDATE hiu_received_records rr
            SET fhir_bundle = '{}'::jsonb,
@@ -310,7 +345,8 @@ export function createHiuRepository(pool) {
              AND rr.erased_at IS NULL
              AND a.data_erase_at IS NOT NULL
              AND a.data_erase_at <= NOW()
-             AND dr.tx_status NOT IN ('sent', 'accepted_waiting', 'data_received', 'decrypted')
+             AND dr.tx_status NOT IN ('sent', 'accepted_waiting', 'acknowledged', 'data_received', 'decrypted')
+             AND dr.notify_status <> 'failed'
            RETURNING rr.id`
         );
         const keyRes = await client.query(
@@ -320,9 +356,12 @@ export function createHiuRepository(pool) {
            FROM hiu_consent_artefacts a
            WHERE dr.artefact_id = a.artefact_id
              AND dr.ephemeral_private_key_pem <> '[ERASED]'
-             AND a.data_erase_at IS NOT NULL
-             AND a.data_erase_at <= NOW()
-             AND dr.tx_status NOT IN ('sent', 'accepted_waiting', 'data_received', 'decrypted')
+             AND (
+               (a.data_erase_at IS NOT NULL AND a.data_erase_at <= NOW())
+               OR (dr.key_expiry IS NOT NULL AND dr.key_expiry <= NOW())
+             )
+             AND dr.tx_status NOT IN ('sent', 'accepted_waiting', 'acknowledged', 'data_received', 'decrypted')
+             AND dr.notify_status <> 'failed'
            RETURNING dr.id`
         );
         const artRes = await client.query(
@@ -373,15 +412,16 @@ export function createHiuRepository(pool) {
       fhirValid,
       validationSummary,
       bundleSha256,
-      checksumVerified
+      checksumVerified,
+      createdByOperatorId = null
     }) {
       assertPool();
       const res = await pool.query(
         `INSERT INTO hiu_received_records (
           hiu_data_request_id, transaction_id, artefact_id, child_id,
           care_context_reference, hi_type, supported_hi_type, fhir_bundle,
-          fhir_valid, validation_summary, bundle_sha256, checksum_verified
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12)
+          fhir_valid, validation_summary, bundle_sha256, checksum_verified, created_by_operator_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb, $11, $12, $13)
         ON CONFLICT (transaction_id, care_context_reference, bundle_sha256) DO NOTHING
         RETURNING *`,
         [
@@ -396,13 +436,14 @@ export function createHiuRepository(pool) {
           Boolean(fhirValid),
           JSON.stringify(validationSummary || {}),
           bundleSha256,
-          Boolean(checksumVerified)
+          Boolean(checksumVerified),
+          createdByOperatorId || null
         ]
       );
       return res.rows[0] || null;
     },
 
-    async listReceivedRecords({ childId, transactionId } = {}) {
+    async listReceivedRecords({ childId, transactionId } = {}, actor = null) {
       assertPool();
       const conditions = [];
       const params = [];
@@ -414,14 +455,22 @@ export function createHiuRepository(pool) {
         params.push(transactionId);
         conditions.push(`rr.transaction_id = $${params.length}`);
       }
+      if (actor && actor.role !== 'admin' && actor.operatorId) {
+        params.push(actor.operatorId);
+        conditions.push(
+          `(COALESCE(rr.created_by_operator_id, c.created_by_operator_id, hcr.created_by_operator_id) IS NULL OR COALESCE(rr.created_by_operator_id, c.created_by_operator_id, hcr.created_by_operator_id) = $${params.length})`
+        );
+      }
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const res = await pool.query(
         `SELECT rr.id, rr.hiu_data_request_id, rr.transaction_id, rr.artefact_id, rr.child_id,
                 rr.care_context_reference, rr.hi_type, rr.supported_hi_type, rr.fhir_valid,
-                rr.validation_summary, rr.bundle_sha256, rr.checksum_verified, rr.received_at,
+                rr.validation_summary, rr.bundle_sha256, rr.checksum_verified, rr.received_at, rr.erased_at,
                 c.full_name AS child_name
          FROM hiu_received_records rr
          LEFT JOIN children c ON c.id = rr.child_id
+         LEFT JOIN hiu_consent_artefacts a ON a.artefact_id = rr.artefact_id
+         LEFT JOIN hiu_consent_requests hcr ON hcr.consent_request_id = a.consent_request_id
          ${whereClause}
          ORDER BY rr.received_at DESC
          LIMIT 50`,
@@ -433,9 +482,12 @@ export function createHiuRepository(pool) {
     async getReceivedRecordById(id) {
       assertPool();
       const res = await pool.query(
-        `SELECT rr.*, c.full_name AS child_name
+        `SELECT rr.*, c.full_name AS child_name,
+                COALESCE(rr.created_by_operator_id, c.created_by_operator_id, hcr.created_by_operator_id) AS owner_operator_id
          FROM hiu_received_records rr
          LEFT JOIN children c ON c.id = rr.child_id
+         LEFT JOIN hiu_consent_artefacts a ON a.artefact_id = rr.artefact_id
+         LEFT JOIN hiu_consent_requests hcr ON hcr.consent_request_id = a.consent_request_id
          WHERE rr.id = $1`,
         [id]
       );

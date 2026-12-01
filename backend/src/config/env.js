@@ -55,17 +55,28 @@ export function buildConfig(env = process.env) {
   const abdmClientSecret = (env.ABDM_CLIENT_SECRET || '').trim();
 
   const rawKeyEnc = (env.CHIP_KEY_ENCRYPTION_KEY || '').trim();
-  const parsedKeyEnc = parseMasterKey(rawKeyEnc);
-  // In non-production local dev/test, generate a process-local 32-byte key if unset so tests work without hardcoded keys;
-  // in production, require explicit CHIP_KEY_ENCRYPTION_KEY.
-  const keyEncryptionKey =
-    parsedKeyEnc || (nodeEnv !== 'production' ? crypto.createHash('sha256').update(`chip-local-${process.pid}-${REPO_ROOT}`).digest() : null);
+  const keyEncryptionPlaceholder = PLACEHOLDER_SECRETS.has(rawKeyEnc);
+  const parsedKeyEnc = rawKeyEnc && !keyEncryptionPlaceholder ? parseMasterKey(rawKeyEnc) : null;
+  const keyEncryptionKeyInvalid = Boolean(rawKeyEnc) && !keyEncryptionPlaceholder && !parsedKeyEnc;
+  // In non-production local dev/test when unset, derive a stable workspace-local 32-byte key so pending
+  // dev transactions survive local restarts without hardcoding secrets. Never mask invalid keys or run in production.
+  const keyEncryptionKey = keyEncryptionKeyInvalid
+    ? null
+    : parsedKeyEnc ||
+      (nodeEnv !== 'production'
+        ? crypto.createHash('sha256').update(`chip-local-dev-${REPO_ROOT}`).digest()
+        : null);
 
   const isNodeTestRunner = Boolean(env.NODE_TEST_CONTEXT);
   const operatorAuthEnabled =
     env.CHIP_OPERATOR_AUTH_ENABLED !== undefined && env.CHIP_OPERATOR_AUTH_ENABLED !== ''
       ? String(env.CHIP_OPERATOR_AUTH_ENABLED).toLowerCase() === 'true'
       : nodeEnv !== 'test' && !isNodeTestRunner;
+
+  const dataPushTimeoutMs = Math.max(
+    500,
+    Number.parseInt(env.ABDM_DATA_PUSH_TIMEOUT_MS || '15000', 10) || 15000
+  );
 
   return {
     nodeEnv,
@@ -77,6 +88,7 @@ export function buildConfig(env = process.env) {
     requirePublicHttps: String(env.ABDM_REQUIRE_PUBLIC_HTTPS || 'false').toLowerCase() === 'true',
     keyEncryptionKey,
     keyEncryptionKeyConfigured: Boolean(parsedKeyEnc),
+    keyEncryptionKeyInvalid,
     operatorAuthEnabled,
     operatorSessionSecret: (env.CHIP_OPERATOR_SESSION_SECRET || '').trim(),
     abdm: {
@@ -92,6 +104,11 @@ export function buildConfig(env = process.env) {
         !PLACEHOLDER_SECRETS.has(abdmClientId) &&
         !PLACEHOLDER_SECRETS.has(abdmClientSecret),
       certCacheTtlMs,
+      dataPushTimeoutMs,
+      callbackJwtPublicKey: (env.ABDM_CALLBACK_JWT_PUBLIC_KEY || '').trim(),
+      callbackJwksUrl: (env.ABDM_CALLBACK_JWKS_URL || '').trim(),
+      callbackJwtIssuer: (env.ABDM_CALLBACK_JWT_ISSUER || '').trim(),
+      callbackJwtAudience: (env.ABDM_CALLBACK_JWT_AUDIENCE || '').trim(),
       integratorType,
       childAbhaEnabled: String(env.ABDM_CHILD_ABHA_ENABLED || 'false').toLowerCase() === 'true',
       benefitName: (env.ABDM_BENEFIT_NAME || '').trim(),

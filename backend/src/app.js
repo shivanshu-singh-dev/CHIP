@@ -94,6 +94,7 @@ export function createApp({
       abdmFoundation: foundation,
       hipRepository: m2HipRepo,
       recordRepository: m2RecordRepo,
+      dbPool,
       fetchImpl
     });
   const m3HiuRepo = createHiuRepository(dbPool);
@@ -103,7 +104,8 @@ export function createApp({
       config,
       abdmFoundation: foundation,
       hiuRepository: m3HiuRepo,
-      recordRepository: m2RecordRepo
+      recordRepository: m2RecordRepo,
+      dbPool
     });
   const m4Repo = createRegistryRepository(dbPool);
   const m4Hpr =
@@ -121,7 +123,8 @@ export function createApp({
       registryRepository: m4Repo
     });
   const operatorAuth = createOperatorAuthService({ config, dbPool });
-  const requireOperator = operatorAuth.requireOperatorAuth(['admin', 'clinician', 'operator']);
+  const requireOperator = operatorAuth.requireOperatorAuth(['admin', 'clinician', 'operator', 'staff']);
+  const requireAdmin = operatorAuth.requireOperatorAuth(['admin']);
   const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 300 });
   const authRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30 });
 
@@ -149,7 +152,7 @@ export function createApp({
   app.use('/api', createM1AuthRouter({ authService: m1Auth }));
   app.use('/api', createM1ProfileRouter({ profileService: m1Profile }));
   app.use('/api/m2', requireOperator, createM2Routes({ recordService: m2Records, hipService: m2Hip }));
-  app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip }));
+  app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip, fetchImpl }));
   // Separate M3 HIU Data Push Receiver (external HIPs push here without operator cookie)
   app.post('/api/m3/data-push', async (req, res, next) => {
     try {
@@ -159,9 +162,9 @@ export function createApp({
       next(err);
     }
   });
-  app.use('/api/m3', requireOperator, createM3Routes({ hiuService: m3Hiu }));
-  app.use('/api', createM3CallbackRoutes({ config, hipRepository: m2HipRepo, hiuService: m3Hiu }));
-  app.use('/api/m4', requireOperator, createM4Routes({ hprService: m4Hpr, hfrService: m4Hfr }));
+  app.use('/api/m3', requireOperator, createM3Routes({ hiuService: m3Hiu, requireAdmin }));
+  app.use('/api', createM3CallbackRoutes({ config, hipRepository: m2HipRepo, hiuService: m3Hiu, fetchImpl }));
+  app.use('/api/m4', requireOperator, createM4Routes({ hprService: m4Hpr, hfrService: m4Hfr, requireAdmin }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });

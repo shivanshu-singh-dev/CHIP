@@ -60,7 +60,7 @@ export function createM1ProfileService({
     });
   }
 
-  async function fetchAndSyncAbhaProfile({ authSessionId = null, enrolmentId = null }) {
+  async function fetchAndSyncAbhaProfile({ authSessionId = null, enrolmentId = null }, actor = null) {
     const tokenCtx = resolveTokenContext({ authSessionId, enrolmentId });
     let activeXToken = tokenCtx.xToken;
     let response = null;
@@ -103,7 +103,10 @@ export function createM1ProfileService({
       });
     }
 
-    const guardian = await guardianRepo.upsertGuardianFromAbhaProfile({ profile });
+    const guardian = await guardianRepo.upsertGuardianFromAbhaProfile({
+      profile,
+      createdByOperatorId: actor?.operatorId || null
+    });
     const withChildren = dbPool ? await guardianRepo.getGuardianWithChildren(guardian.id) : null;
 
     return {
@@ -129,7 +132,7 @@ export function createM1ProfileService({
     };
   }
 
-  async function getGuardianSummary({ guardianId }) {
+  async function getGuardianSummary({ guardianId }, actor = null) {
     if (!dbPool) {
       throw new AbdmApiError({
         message: 'PostgreSQL is not configured.',
@@ -147,6 +150,19 @@ export function createM1ProfileService({
         abdmMessage: 'Guardian record not found.'
       });
     }
+    if (
+      actor &&
+      actor.role !== 'admin' &&
+      result.guardian?.createdByOperatorId &&
+      result.guardian.createdByOperatorId !== actor.operatorId
+    ) {
+      throw new AbdmApiError({
+        message: 'Forbidden: you do not have access to this guardian record.',
+        httpStatus: 403,
+        abdmCode: 'RECORD_ACCESS_DENIED',
+        abdmMessage: 'Forbidden: you do not have access to this guardian record.'
+      });
+    }
     return result;
   }
 
@@ -157,7 +173,7 @@ export function createM1ProfileService({
     dateOfBirth,
     gender,
     relationship = 'parent_guardian'
-  }) {
+  }, actor = null) {
     if (typeof fullName !== 'string' || !fullName.trim()) {
       throw new AbdmApiError({
         message: 'Child fullName is required.',
@@ -192,8 +208,18 @@ export function createM1ProfileService({
       gender: normalizedGender,
       relationship: typeof relationship === 'string' && relationship.trim()
         ? relationship.trim()
-        : 'parent_guardian'
+        : 'parent_guardian',
+      createdByOperatorId: actor?.role !== 'admin' ? actor?.operatorId || null : null
     });
+
+    if (result.guardianForbidden) {
+      throw new AbdmApiError({
+        message: 'Forbidden: you do not have access to this guardian record.',
+        httpStatus: 403,
+        abdmCode: 'RECORD_ACCESS_DENIED',
+        abdmMessage: 'Forbidden: you do not have access to this guardian record.'
+      });
+    }
 
     if (result.guardianNotFound) {
       throw new AbdmApiError({

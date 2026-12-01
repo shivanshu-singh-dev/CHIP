@@ -11,30 +11,69 @@ function defaultCareContextDisplay(hiType, visitDate) {
 }
 
 export function createM2RecordService({ recordRepository, config }) {
+  function assertChildAccess(child, actor) {
+    if (
+      actor &&
+      actor.role !== 'admin' &&
+      child?.created_by_operator_id &&
+      child.created_by_operator_id !== actor.operatorId
+    ) {
+      const err = new Error('Forbidden: you do not have access to this child record.');
+      err.status = 403;
+      err.code = 'RECORD_ACCESS_DENIED';
+      throw err;
+    }
+  }
+
   return {
-    async listChildren() {
-      return recordRepository.listChildrenForM2();
+    async listChildren(actor = null) {
+      return recordRepository.listChildrenForM2(actor);
     },
 
-    async listCareContexts(filters) {
-      return recordRepository.listCareContexts(filters);
+    async listCareContexts(filters = {}, actor = null) {
+      if (filters.childId && actor && actor.role !== 'admin') {
+        const child = await recordRepository.getChildById(filters.childId);
+        if (child) assertChildAccess(child, actor);
+      }
+      return recordRepository.listCareContexts(filters, actor);
     },
 
-    async listHealthRecords(filters) {
-      return recordRepository.listHealthRecords(filters);
+    async listHealthRecords(filters = {}, actor = null) {
+      if (filters.childId && actor && actor.role !== 'admin') {
+        const child = await recordRepository.getChildById(filters.childId);
+        if (child) assertChildAccess(child, actor);
+      }
+      return recordRepository.listHealthRecords(filters, actor);
     },
 
-    async getHealthRecord(recordId) {
+    async getHealthRecord(recordId, actor = null, expectedChildId = null) {
       const record = await recordRepository.getHealthRecordById(recordId);
       if (!record) {
         const err = new Error('Health record not found.');
         err.status = 404;
         throw err;
       }
+      if (expectedChildId && record.child_id && record.child_id !== expectedChildId) {
+        const err = new Error('Forbidden: health record does not belong to specified child.');
+        err.status = 403;
+        err.code = 'RECORD_ACCESS_DENIED';
+        throw err;
+      }
+      if (
+        actor &&
+        actor.role !== 'admin' &&
+        record.owner_operator_id &&
+        record.owner_operator_id !== actor.operatorId
+      ) {
+        const err = new Error('Forbidden: you do not have access to this health record.');
+        err.status = 403;
+        err.code = 'RECORD_ACCESS_DENIED';
+        throw err;
+      }
       return record;
     },
 
-    async createHealthRecord(input) {
+    async createHealthRecord(input, actor = null) {
       const {
         childId,
         careContextId,
@@ -67,6 +106,7 @@ export function createM2RecordService({ recordRepository, config }) {
         err.status = 404;
         throw err;
       }
+      assertChildAccess(child, actor);
 
       if (recordedAt !== undefined && recordedAt !== null && Number.isNaN(new Date(recordedAt).getTime())) {
         const err = new Error('Invalid recordedAt timestamp.');
@@ -128,7 +168,8 @@ export function createM2RecordService({ recordRepository, config }) {
         fhirBundle,
         fhirProfile: FHIR_PROFILES[hiType],
         validationSummary: validation,
-        bundleSha256
+        bundleSha256,
+        createdByOperatorId: actor?.operatorId || null
       });
     },
 
