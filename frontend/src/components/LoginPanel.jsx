@@ -34,6 +34,7 @@ export default function LoginPanel({ api, onAuthenticated }) {
     setTxStatus('pending');
 
     const res = await api.requestLoginOtp(method, identifier.trim());
+    setIdentifier('');
     if (!res.ok) {
       setTxStatus('failed');
       setErrorMessage(res.body?.error || 'Could not send verification code.');
@@ -70,6 +71,7 @@ export default function LoginPanel({ api, onAuthenticated }) {
     setTxStatus('pending');
 
     const res = await api.verifyLoginOtp(method, authSession.authSessionId, otp.trim());
+    setOtp('');
     if (!res.ok) {
       setTxStatus('failed');
       setErrorMessage(res.body?.error || 'Verification failed.');
@@ -79,17 +81,16 @@ export default function LoginPanel({ api, onAuthenticated }) {
     setAuthSession(res.body);
     setTxStatus('success');
     if (res.body.step === 'select_account') {
-      setStatusMessage('Verification code confirmed. Select the guardian identity to continue.');
+      setStatusMessage('Verification code confirmed. Select the guardian profile to continue.');
       return;
     }
 
-    setStatusMessage(res.body?.message || 'Guardian identity verified.');
+    setStatusMessage('Guardian identity verified.');
     onAuthenticated?.({
       authSessionId: res.body.authSessionId,
       guardian: {
         id: res.body.guardianId,
-        abhaNumber: res.body.abhaNumber,
-        preferredAbhaAddress: res.body.preferredAbhaAddress
+        kycVerified: true
       }
     });
   }
@@ -106,13 +107,12 @@ export default function LoginPanel({ api, onAuthenticated }) {
     }
     setAuthSession(res.body);
     setTxStatus('success');
-    setStatusMessage(res.body?.message || 'Guardian identity verified.');
+    setStatusMessage('Guardian identity verified.');
     onAuthenticated?.({
       authSessionId: res.body.authSessionId,
       guardian: {
         id: res.body.guardianId,
-        abhaNumber: res.body.abhaNumber,
-        preferredAbhaAddress: res.body.preferredAbhaAddress
+        kycVerified: true
       }
     });
   }
@@ -129,11 +129,11 @@ export default function LoginPanel({ api, onAuthenticated }) {
     txStatus === 'pending'
       ? 'Verifying'
       : txStatus === 'failed'
-        ? 'Needs Attention'
+        ? 'Needs attention'
         : authSession?.abhaNumber
-          ? 'Identity Verified'
+          ? 'Active'
           : authSession
-            ? 'Awaiting OTP'
+            ? 'Awaiting approval'
             : 'Ready';
 
   return (
@@ -170,7 +170,7 @@ export default function LoginPanel({ api, onAuthenticated }) {
         {statusMessage ? <AlertBanner tone="success">{statusMessage}</AlertBanner> : null}
 
         {!authSession ? (
-          <form onSubmit={handleSendOtp} className="stack">
+          <form onSubmit={handleSendOtp} className="stack" autoComplete="off">
             <label className="field">
               <span className="field-label">
                 {method === 'aadhaar' ? 'Aadhaar Number (12 digits)' : 'Registered Mobile Number (10 digits)'}
@@ -178,6 +178,7 @@ export default function LoginPanel({ api, onAuthenticated }) {
               </span>
               <input
                 type={method === 'aadhaar' ? 'password' : 'tel'}
+                autoComplete="off"
                 inputMode="numeric"
                 maxLength={method === 'aadhaar' ? 12 : 10}
                 value={identifier}
@@ -193,13 +194,14 @@ export default function LoginPanel({ api, onAuthenticated }) {
             </div>
           </form>
         ) : authSession.step === 'otp_sent' ? (
-          <form onSubmit={handleVerifyOtp} className="stack">
+          <form onSubmit={handleVerifyOtp} className="stack" autoComplete="off">
             <label className="field">
               <span className="field-label">
                 6-Digit Verification Code <span className="field-required">*</span>
               </span>
               <input
-                type="text"
+                type="password"
+                autoComplete="one-time-code"
                 inputMode="numeric"
                 maxLength={6}
                 value={otp}
@@ -229,14 +231,12 @@ export default function LoginPanel({ api, onAuthenticated }) {
           </form>
         ) : authSession.step === 'select_account' ? (
           <div className="stack-sm">
-            <p className="muted">Multiple identities are linked to this mobile number. Select the guardian:</p>
-            {(authSession.accounts || []).map((acc) => (
-              <div key={acc.ABHANumber} className="entity-row">
+            <p className="muted">Multiple guardian profiles are linked to this mobile number. Select the guardian:</p>
+            {(authSession.accounts || []).map((acc, idx) => (
+              <div key={acc.ABHANumber || idx} className="entity-row">
                 <div>
-                  <strong>{acc.name || acc.ABHANumber}</strong>
-                  <div className="muted">
-                    {acc.ABHANumber} {acc.preferredAbhaAddress ? `· ${acc.preferredAbhaAddress}` : ''}
-                  </div>
+                  <strong>{acc.name || `Linked Guardian Account #${idx + 1}`}</strong>
+                  <div className="muted">Verified Guardian Profile</div>
                 </div>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSelectAccount(acc.ABHANumber)}>
                   Select Guardian
@@ -248,12 +248,14 @@ export default function LoginPanel({ api, onAuthenticated }) {
           <div className="stack">
             <div className="kv-grid">
               <div className="kv-item">
-                <span className="kv-label">Verified Guardian ABHA Number</span>
-                <span className="kv-val">{authSession.abhaNumber}</span>
+                <span className="kv-label">Verification Status</span>
+                <span className="kv-val">
+                  <StatusBadge tone="success" label="Active" />
+                </span>
               </div>
               <div className="kv-item">
-                <span className="kv-label">ABHA Address</span>
-                <span className="kv-val">{authSession.preferredAbhaAddress || 'Not assigned'}</span>
+                <span className="kv-label">Guardian Profile</span>
+                <span className="kv-val">Ready to link child patients</span>
               </div>
             </div>
             <div className="button-row">

@@ -13,6 +13,7 @@
     "build": "npm --workspace=frontend run build",
     "migrate": "npm --workspace=backend run migrate",
     "db:check": "npm --workspace=backend run db:check",
+    "retention:cleanup": "npm --workspace=backend run retention:cleanup",
     "test": "npm --workspace=backend test && npm --workspace=frontend test",
     "check": "npm --workspace=backend run check && npm --workspace=frontend run build"
   }

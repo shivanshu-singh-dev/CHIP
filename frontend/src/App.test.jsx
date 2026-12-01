@@ -16,7 +16,7 @@ function createMockApi(overrides = {}) {
         authEnabled: true,
         authenticated: true,
         needsBootstrap: false,
-        operator: { id: 'op-1', username: 'dr_sharma', role: 'admin' }
+        operator: { id: 'op-1', username: 'secret_login_id', role: 'admin' }
       }
     }),
     registerOperator: async () => ({ ok: true, status: 201, body: {} }),
@@ -44,7 +44,6 @@ function createMockApi(overrides = {}) {
         consentCode: 'abha-enrollment',
         consentVersion: '1.4',
         facilityConsentFinalized: false,
-        pendingNotice: 'WombTo18 classification unconfirmed.',
         termsAndConditions: 'Sample verbatim terms'
       }
     }),
@@ -66,13 +65,15 @@ function createMockApi(overrides = {}) {
       body: {
         children: [
           {
-            id: 'child-1',
-            chip_patient_code: 'CHIP-CH-001',
+            id: 'child-uuid-hidden',
+            chip_patient_code: 'CHIP-CH-999',
             full_name: 'Aarav Rao',
             date_of_birth: '2022-05-14',
             gender: 'M',
             guardian_name: 'Meera Rao',
-            guardian_abha_address: 'meera.rao@sbx'
+            guardian_relationship: 'mother',
+            guardian_abha_address: 'meera.secret@sbx',
+            child_abha_number: '12-3456-7890-9999'
           }
         ]
       }
@@ -84,7 +85,7 @@ function createMockApi(overrides = {}) {
         careContexts: [
           {
             id: 'cc-1',
-            child_id: 'child-1',
+            child_id: 'child-uuid-hidden',
             reference_number: 'CC-IMM-001',
             display: 'BCG Childhood Immunisation',
             hi_type: 'ImmunizationRecord',
@@ -102,10 +103,11 @@ function createMockApi(overrides = {}) {
           {
             id: 'rec-1',
             care_context_id: 'cc-1',
-            child_id: 'child-1',
+            child_id: 'child-uuid-hidden',
             hi_type: 'ImmunizationRecord',
             title: 'BCG Childhood Immunisation',
             practitioner_name: 'Dr. Ananya Sharma',
+            recorded_at: '2026-04-02T10:00:00Z',
             care_context_reference: 'CC-IMM-001',
             link_status: 'unlinked',
             fhir_valid: true,
@@ -124,6 +126,7 @@ function createMockApi(overrides = {}) {
           hi_type: 'ImmunizationRecord',
           title: 'BCG Childhood Immunisation',
           child_name: 'Aarav Rao',
+          recorded_at: '2026-04-02T10:00:00Z',
           care_context_reference: 'CC-IMM-001',
           practitioner_name: 'Dr. Ananya Sharma',
           fhir_valid: true,
@@ -138,14 +141,7 @@ function createMockApi(overrides = {}) {
       ok: true,
       status: 200,
       body: {
-        readiness: {
-          hipId: null,
-          hipConfigured: false,
-          bridgeCallbackUrl: 'https://example.invalid/callback',
-          callbackConfigured: false,
-          blockers: ['ABDM_HIP_ID is not configured.'],
-          warnings: []
-        },
+        readiness: {},
         linkTokens: [],
         linkRequests: [],
         consents: [],
@@ -156,59 +152,128 @@ function createMockApi(overrides = {}) {
       ok: true,
       status: 200,
       body: {
-        readiness: {
-          hiuId: null,
-          hiuConfigured: false,
-          hiuDataPushUrl: 'http://localhost:4000/api/m3/data-push',
-          blockers: ['ABDM_HIU_ID is not configured.'],
-          warnings: []
-        },
+        readiness: {},
         consentRequests: [
           {
             id: 'cr-1',
-            patient_abha_address: 'aarav.rao@sbx',
+            child_name: 'Aarav Rao',
+            patient_abha_address: 'aarav.hidden@sbx',
             purpose_code: 'CAREMGT',
             hi_types: ['ImmunizationRecord'],
+            date_from: '2026-01-01T00:00:00Z',
+            date_to: '2026-04-01T00:00:00Z',
+            request_expiry: '2026-05-01T00:00:00Z',
+            created_at: '2026-04-01T09:00:00Z',
             consent_status: 'REQUESTED',
-            tx_status: 'accepted_waiting',
-            consent_request_id: null
+            tx_status: 'accepted_waiting'
           }
         ],
-        artefacts: [],
+        artefacts: [
+          {
+            id: 'art-row-1',
+            artefact_id: 'SECRET-ARTEFACT-UUID-999',
+            child_name: 'Aarav Rao',
+            status: 'GRANTED',
+            hi_types: ['ImmunizationRecord'],
+            data_erase_at: '2026-06-01T00:00:00Z'
+          }
+        ],
         dataRequests: [],
-        receivedRecords: []
+        receivedRecords: [
+          {
+            id: 'rx-1',
+            child_name: 'Aarav Rao',
+            care_context_reference: 'CC-EXT-888',
+            hi_type: 'OPConsultRecord',
+            fhir_valid: true,
+            checksum_verified: true,
+            received_at: '2026-04-03T12:00:00Z',
+            erased_at: null
+          }
+        ]
+      }
+    }),
+    getM3ReceivedRecordById: async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        record: {
+          id: 'rx-1',
+          child_name: 'Aarav Rao',
+          care_context_reference: 'CC-EXT-888',
+          hi_type: 'OPConsultRecord',
+          fhir_valid: true,
+          checksum_verified: true,
+          received_at: '2026-04-03T12:00:00Z',
+          fhir_bundle: {
+            resourceType: 'Bundle',
+            type: 'document',
+            entry: [
+              { resource: { resourceType: 'Composition', title: 'Paediatric Follow-up Consultation' } },
+              { resource: { resourceType: 'MedicationRequest', medicationCodeableConcept: { text: 'Vitamin D3 Drops' } } }
+            ]
+          }
+        }
       }
     }),
     getM4Dashboard: async () => ({
       ok: true,
       status: 200,
       body: {
-        readiness: {
-          nhprBaseUrl: 'https://apihspsbx.abdm.gov.in/v4/int',
-          bridgeId: null,
-          bridgeConfigured: false,
-          credentialsConfigured: false,
-          blockers: ['ABDM_CLIENT_ID / ABDM_CLIENT_SECRET are not configured.'],
-          warnings: []
-        },
+        readiness: {},
         authSessions: [],
-        professionals: [],
-        facilities: [],
+        professionals: [
+          {
+            id: 'prof-1',
+            full_name: 'Dr. Kavita Iyer',
+            category_code: '1',
+            system_of_medicine: 'Modern Medicine',
+            council_code: 'National Medical Commission',
+            hpr_id_number: '99123456789012',
+            hpr_id: 'dr.kavita@hpr.abdm',
+            registration_status: 'submitted'
+          }
+        ],
+        facilities: [
+          {
+            id: 'fac-1',
+            facility_name: 'Lotus Child Care Clinic',
+            facility_id: 'IN0610099999',
+            tracking_id: 'TRK-HIDDEN-777',
+            ownership_code: 'P',
+            address_line1: '14 MG Road',
+            pincode: '560001',
+            status: 'submitted'
+          }
+        ],
         profFacilityLinks: [],
         bridgeLinks: []
       }
-    }),
-    runM3RetentionCleanup: async () => ({
-      ok: true,
-      status: 200,
-      body: { erasedRecordsCount: 1, erasedKeysCount: 1, expiredArtefactsCount: 0 }
     }),
     ...overrides
   };
 }
 
+function assertNoIdsOrTechDetailsLeak(text) {
+  expect(text).not.toMatch(/\b(M1|M2|M3|M4|HIP|HIU|HPR|HFR|NHPR|Sandbox Prototype|FHIR|OpenAPI|PostgreSQL)\b/);
+  expect(text).not.toContain('CHIP-CH-999');
+  expect(text).not.toContain('12-3456-7890-9999');
+  expect(text).not.toContain('meera.secret@sbx');
+  expect(text).not.toContain('aarav.hidden@sbx');
+  expect(text).not.toContain('CC-IMM-001');
+  expect(text).not.toContain('CC-EXT-888');
+  expect(text).not.toContain('secret_login_id');
+  expect(text).not.toContain('SECRET-ARTEFACT-UUID-999');
+  expect(text).not.toContain('99123456789012');
+  expect(text).not.toContain('dr.kavita@hpr.abdm');
+  expect(text).not.toContain('IN0610099999');
+  expect(text).not.toContain('TRK-HIDDEN-777');
+  expect(text).not.toContain('abc1234567890def');
+  expect(text).not.toContain('guardian_fallback');
+}
+
 describe('CHIP Clinical Platform UI', () => {
-  test('renders clean clinical overview without internal developer or milestone jargon', async () => {
+  test('renders clean clinical overview without login IDs, patient IDs, or developer jargon', async () => {
     render(<App api={createMockApi()} />);
 
     await waitFor(() => {
@@ -220,14 +285,9 @@ describe('CHIP Clinical Platform UI', () => {
     expect(screen.getByText('Record Access Consents')).toBeInTheDocument();
     expect(screen.getByText('Clinical Directory')).toBeInTheDocument();
     expect(await screen.findByText('BCG Childhood Immunisation')).toBeInTheDocument();
-    expect(screen.getByText('Awaiting Patient Response')).toBeInTheDocument();
+    expect(screen.getByText('Awaiting approval')).toBeInTheDocument();
 
-    const pageText = document.body.textContent;
-    expect(pageText).not.toMatch(/\b(M1|M2|M3|M4|HIP|HIU|HPR|HFR|NHPR|Sandbox Prototype)\b/);
-    expect(pageText).not.toContain('guardian_fallback');
-    expect(pageText).not.toContain('Pending WombTo18');
-    expect(pageText).not.toContain('OpenAPI');
-    expect(pageText).not.toContain('PostgreSQL');
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
   });
 
   test('renders AuthGate for first-time administrator bootstrap and enters operational workspace after setup', async () => {
@@ -271,7 +331,7 @@ describe('CHIP Clinical Platform UI', () => {
     });
   });
 
-  test('navigates across Patients, Health Records (FHIR behind Technical View modal), Consent & Access, Professionals, Facilities, and Settings Diagnostics', async () => {
+  test('navigates across all 7 sections enforcing zero-ID, zero-password, and zero-technical-detail rules', async () => {
     render(<App api={createMockApi()} />);
 
     await waitFor(() => {
@@ -280,12 +340,17 @@ describe('CHIP Clinical Platform UI', () => {
 
     const nav = within(screen.getByLabelText('Primary navigation'));
 
-    // Patients & Identity + ABHA Consent Enforcement
+    // 1. Patients & Identity (search + details modal without IDs)
     fireEvent.click(nav.getByRole('button', { name: 'Patients & Identity' }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Patients & Identity' })).toBeInTheDocument();
     });
     expect(screen.getByText('Aarav Rao')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Details' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('ABHA Linkage StatusActive');
+    expect(screen.getByRole('dialog')).toHaveTextContent('BCG Childhood Immunisation');
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
     fireEvent.click(within(screen.getByRole('tablist')).getByRole('button', { name: /Register ABHA Identity/i }));
     await waitFor(() => {
@@ -296,57 +361,70 @@ describe('CHIP Clinical Platform UI', () => {
       'Please confirm the parent or guardian agrees to the ABHA identity terms before continuing.'
     );
 
-    // Health Records + Technical View Modal
+    // 2. Health Records (clean clinical view, NO Technical View / FHIR JSON)
     fireEvent.click(nav.getByRole('button', { name: 'Health Records' }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Health Records' })).toBeInTheDocument();
     });
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
     fireEvent.click(screen.getByRole('button', { name: 'View Record' }));
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
     expect(screen.getByText('BCG Vaccine')).toBeInTheDocument();
-    expect(screen.queryByText(/"resourceType": "Bundle"/)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Technical View (FHIR Data)' }));
-    expect(screen.getByText(/"resourceType": "Bundle"/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Technical View/i })).not.toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
-    // Consent & Access
+    // 3. Consent & Access (clean dates & clinical entries, zero IDs)
     fireEvent.click(nav.getByRole('button', { name: 'Consent & Access' }));
     await waitFor(() => {
-      expect(screen.getByText(/personal ABHA \/ PHR app/i)).toBeInTheDocument();
+      expect(screen.getByText('Submitted Consent Requests')).toBeInTheDocument();
     });
-    expect(screen.getByText('aarav.rao@sbx')).toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
+    fireEvent.click(within(screen.getByRole('tablist')).getByRole('button', { name: /Consent Authorisations/i }));
+    expect(screen.getByText('Aarav Rao')).toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
 
-    // Healthcare Professionals
+    fireEvent.click(within(screen.getByRole('tablist')).getByRole('button', { name: /Received Records/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Record' }));
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toHaveTextContent('Vitamin D3 Drops');
+    });
+    expect(screen.queryByRole('button', { name: /Technical View/i })).not.toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+
+    // 4. Healthcare Professionals (clean directory, zero HPIDs)
     fireEvent.click(nav.getByRole('button', { name: 'Healthcare Professionals' }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Healthcare Professionals' })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Register & Assign Clinic/i }));
-    expect(screen.getByText('Local Facility Assignment')).toBeInTheDocument();
+    expect(screen.getByText('Dr. Kavita Iyer')).toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
 
-    // Healthcare Facilities
+    // 5. Healthcare Facilities (clean directory + profile view, zero HFR/Tracking IDs)
     fireEvent.click(nav.getByRole('button', { name: 'Healthcare Facilities' }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Healthcare Facilities' })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Register New Facility/i }));
-    expect(screen.getByText('4-Step Facility Registration Wizard')).toBeInTheDocument();
+    expect(screen.getByText('Lotus Child Care Clinic')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Profile' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Private Clinic');
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
 
-    // Settings -> Integration Diagnostics preserves system & OpenAPI inspection inside Settings
+    // 6. Settings (ordinary Account, Organisation & Preferences, Team Access only; zero Diagnostics/OpenAPI)
     fireEvent.click(nav.getByRole('button', { name: 'Settings' }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Settings & Administration' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Integration Diagnostics' }));
-    await waitFor(() => {
-      expect(screen.getByText('Healthy')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Connected (chip)')).toBeInTheDocument();
-    expect(screen.getByText('guardian_fallback')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'OpenAPI Specification' })).toHaveAttribute('href', '/api-docs');
+    expect(screen.queryByRole('button', { name: 'Integration Diagnostics' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Exchange & Retention/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /OpenAPI/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Organisation & Preferences' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Team Access' })).toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
   });
 
   test('renders clear failure alert when backend is unreachable', async () => {

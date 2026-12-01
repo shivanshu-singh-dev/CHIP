@@ -10,6 +10,19 @@ function newUrn() {
   return `urn:uuid:${crypto.randomUUID()}`;
 }
 
+function formatFhirDate(value) {
+  if (!value) return undefined;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  const str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  const parsed = new Date(str);
+  return Number.isNaN(parsed.getTime()) ? str.slice(0, 10) : parsed.toISOString().slice(0, 10);
+}
+
 function mapFhirGender(gender) {
   const g = String(gender || '').trim().toUpperCase();
   if (g === 'M' || g === 'MALE') return 'male';
@@ -90,7 +103,7 @@ function buildPatientEntry({ child, facility }) {
       }
     ],
     gender: mapFhirGender(child.gender),
-    ...(child.date_of_birth ? { birthDate: String(child.date_of_birth).slice(0, 10) } : {})
+    ...(child.date_of_birth ? { birthDate: formatFhirDate(child.date_of_birth) } : {})
   };
 
   return { fullUrl, resource };
@@ -294,7 +307,7 @@ export function buildImmunizationRecordBundle({ child, record, facility = {} }) 
                     }
                   ]
                 },
-                value: String(v.nextDueDate).slice(0, 10)
+                value: formatFhirDate(v.nextDueDate)
               }
             ]
           }

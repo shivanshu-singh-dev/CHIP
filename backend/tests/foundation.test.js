@@ -121,7 +121,8 @@ test('001_m1_foundation.sql exists and runMigrations tracks applied files transa
     '003_m3_hiu_consent.sql',
     '004_m4_hpr_hfr.sql',
     '005_security_and_reliability.sql',
-    '006_priority1_reliability_security.sql'
+    '006_priority1_reliability_security.sql',
+    '007_priority2_retention_audit.sql'
   ]);
   assert.ok(queries.some((q) => q === 'BEGIN'));
   assert.ok(queries.some((q) => q === 'COMMIT'));

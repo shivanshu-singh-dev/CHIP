@@ -1,25 +1,36 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './ui/Icon.jsx';
-import { AlertBanner, EmptyState, PageHeader, StatusBadge } from './ui/Primitives.jsx';
+import { AlertBanner, EmptyState, Modal, PageHeader, StatusBadge } from './ui/Primitives.jsx';
 
 const OWNERSHIP_LABELS = {
-  P: 'Private',
-  G: 'Government',
+  P: 'Private Clinic',
+  G: 'Government Facility',
   PP: 'Public-Private Partnership'
 };
+
+function mapFacilityStatus(facility) {
+  const s = String(facility?.status || '').toLowerCase();
+  if ((s === 'submitted' || s === 'verified') && facility?.facility_id) {
+    return { tone: 'success', label: 'Approved' };
+  }
+  if (s === 'additional_saved' || s === 'detailed_saved') {
+    return { tone: 'warning', label: 'Awaiting approval' };
+  }
+  return { tone: 'neutral', label: 'Draft (Saved Locally)' };
+}
 
 export default function FacilitiesView({ api }) {
   const [subTab, setSubTab] = useState('directory');
   const [dashboard, setDashboard] = useState(null);
+  const [selectedFacility, setSelectedFacility] = useState(null);
   const [searchName, setSearchName] = useState('');
   const [searchResult, setSearchResult] = useState(null);
-  const [showRawSearch, setShowRawSearch] = useState(false);
 
   const [authSessionId, setAuthSessionId] = useState('');
   const [authForm, setAuthForm] = useState({ hprId: '', password: '' });
   const [step, setStep] = useState(1);
   const [trackingId, setTrackingId] = useState('');
-  const [createdFacilityId, setCreatedFacilityId] = useState('');
+  const [submissionConfirmed, setSubmissionConfirmed] = useState(false);
 
   const [form, setForm] = useState({
     facilityName: '',
@@ -56,12 +67,13 @@ export default function FacilitiesView({ api }) {
     setErrorMessage('');
     const res = await api.loginM4HprPassword(authForm);
     setBusy(false);
+    setAuthForm({ hprId: '', password: '' });
     if (!res?.ok) {
       setErrorMessage(res?.body?.error || 'Could not verify clinician authorisation session.');
       return;
     }
     setAuthSessionId(res.body.authSessionId || '');
-    setStatusMessage(`Authorised onboarding session active for ${res.body.hprId || authForm.hprId}.`);
+    setStatusMessage('Authorised facility onboarding session active.');
   }
 
   async function handleSearch(e) {
@@ -74,14 +86,13 @@ export default function FacilitiesView({ api }) {
       setErrorMessage(res?.body?.error || 'Facility directory search failed.');
       return;
     }
-    setShowRawSearch(false);
     setSearchResult(res.body);
   }
 
   async function handleStep1Basic(e) {
     e.preventDefault();
     if (!authSessionId) {
-      setErrorMessage('Verify a facility administrator or clinician session before starting onboarding.');
+      setErrorMessage('Verify a facility administrator or clinician session before starting registration.');
       return;
     }
     setBusy(true);
@@ -108,9 +119,9 @@ export default function FacilitiesView({ api }) {
       return;
     }
     setTrackingId(res.body.trackingId || '');
-    setCreatedFacilityId('');
+    setSubmissionConfirmed(false);
     setStep(2);
-    setStatusMessage(`Basic clinic profile saved (Tracking Ref: ${res.body.trackingId}).`);
+    setStatusMessage('Basic clinic details saved cleanly.');
     await refreshAll();
   }
 
@@ -125,7 +136,7 @@ export default function FacilitiesView({ api }) {
       return;
     }
     setStep(3);
-    setStatusMessage('Operating schedule and programme details saved.');
+    setStatusMessage('Operating profile saved.');
     await refreshAll();
   }
 
@@ -164,12 +175,12 @@ export default function FacilitiesView({ api }) {
       setErrorMessage(res?.body?.error || 'Final facility submission failed.');
       return;
     }
-    const finalId = res.body.facilityId || '';
-    setCreatedFacilityId(finalId);
+    const confirmed = Boolean(res.body.facilityId);
+    setSubmissionConfirmed(confirmed);
     setStatusMessage(
-      finalId
-        ? `Facility registration submitted cleanly. Official Facility ID: ${finalId}.`
-        : 'Facility registration submitted and awaiting final ID assignment.'
+      confirmed
+        ? 'Facility registration submitted and confirmed.'
+        : 'Facility registration submitted and awaiting confirmation.'
     );
     await refreshAll();
   }
@@ -177,7 +188,7 @@ export default function FacilitiesView({ api }) {
   function handleResetWizard() {
     setStep(1);
     setTrackingId('');
-    setCreatedFacilityId('');
+    setSubmissionConfirmed(false);
   }
 
   const facilities = dashboard?.facilities || [];
@@ -191,7 +202,7 @@ export default function FacilitiesView({ api }) {
     <div className="stack">
       <PageHeader
         title="Healthcare Facilities"
-        description="Search the national clinic directory, manage registered clinic profiles, and onboard new paediatric facilities."
+        description="Search the healthcare facility directory, manage clinic profiles, and register new paediatric facilities."
         actions={
           <div className="button-row">
             <button type="button" className="btn btn-secondary" onClick={refreshAll} disabled={busy}>
@@ -230,7 +241,7 @@ export default function FacilitiesView({ api }) {
           className={`subtab ${subTab === 'search' ? 'active' : ''}`}
           onClick={() => setSubTab('search')}
         >
-          Search National Registry
+          Search Facility Directory
         </button>
         <button
           type="button"
@@ -246,18 +257,18 @@ export default function FacilitiesView({ api }) {
           <div className="card-header">
             <div className="card-title-group">
               <h2>Registered Clinics &amp; Healthcare Facilities</h2>
-              <p className="card-description">Facilities onboarded or tracked within this clinic platform.</p>
+              <p className="card-description">Facilities managed or onboarded within this clinic workspace.</p>
             </div>
           </div>
 
           {facilities.length === 0 ? (
             <EmptyState
               icon="facilities"
-              title="No healthcare facilities onboarded yet"
-              description="Use the 4-step registration workflow to onboard a clinic and receive its official Facility ID."
+              title="No healthcare facilities registered yet"
+              description="Use the 4-step registration workflow to onboard a clinic profile."
               action={
                 <button type="button" className="btn btn-primary" onClick={() => setSubTab('onboard')}>
-                  Start Facility Onboarding
+                  Start Facility Registration
                 </button>
               }
             />
@@ -267,31 +278,36 @@ export default function FacilitiesView({ api }) {
                 <thead>
                   <tr>
                     <th>Facility Name</th>
-                    <th>Facility ID</th>
-                    <th>Ownership</th>
-                    <th>Location</th>
-                    <th>Status</th>
+                    <th>Facility Type</th>
+                    <th>Address</th>
+                    <th>Registration Status</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {facilities.map((f) => (
-                    <tr key={f.id}>
-                      <td>{f.facility_name}</td>
-                      <td>
-                        {f.facility_id ? <code>{f.facility_id}</code> : <span className="muted">Pending Final Submit</span>}
-                      </td>
-                      <td>{OWNERSHIP_LABELS[f.ownership_code] || f.ownership_code || '—'}</td>
-                      <td>
-                        {[f.address_line1, f.pincode].filter(Boolean).join(', ') || '—'}
-                      </td>
-                      <td>
-                        <StatusBadge
-                          tone={f.facility_id ? 'success' : 'warning'}
-                          label={f.facility_id ? f.status || 'Submitted' : f.status || 'In Progress'}
-                        />
-                      </td>
-                    </tr>
-                  ))}
+                  {facilities.map((f) => {
+                    const badge = mapFacilityStatus(f);
+                    return (
+                      <tr key={f.id}>
+                        <td><strong>{f.facility_name}</strong></td>
+                        <td>{OWNERSHIP_LABELS[f.ownership_code] || f.ownership_code || 'Clinic'}</td>
+                        <td>{[f.address_line1, f.pincode].filter(Boolean).join(', ') || '—'}</td>
+                        <td>
+                          <StatusBadge tone={badge.tone} label={badge.label} />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setSelectedFacility(f)}
+                          >
+                            <Icon name="eye" size={14} />
+                            <span>View Profile</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -329,43 +345,34 @@ export default function FacilitiesView({ api }) {
           {searchResult ? (
             <section className="card">
               <div className="card-header">
-                <h3>Search Results</h3>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowRawSearch((p) => !p)}
-                >
-                  {showRawSearch ? 'Hide Technical View' : 'Technical View'}
-                </button>
+                <h3>Search Results ({searchList.length})</h3>
               </div>
 
-              {showRawSearch ? (
-                <pre className="json-preview">{JSON.stringify(searchResult, null, 2)}</pre>
-              ) : searchList.length > 0 ? (
+              {searchList.length > 0 ? (
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead>
                       <tr>
                         <th>Facility Name</th>
-                        <th>Facility ID</th>
                         <th>District / State</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
                       {searchList.map((item, i) => (
                         <tr key={item.facilityId || item.id || i}>
-                          <td>{item.facilityName || item.name || '—'}</td>
-                          <td><code>{item.facilityId || item.id || '—'}</code></td>
+                          <td><strong>{item.facilityName || item.name || '—'}</strong></td>
                           <td>{[item.districtName, item.stateName].filter(Boolean).join(', ') || '—'}</td>
+                          <td>
+                            <StatusBadge tone="success" label="Active" />
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               ) : (
-                <div className="stack-sm">
-                  <p className="muted">Registry search completed. View technical response for detailed payload fields.</p>
-                </div>
+                <p className="muted">No matching healthcare facilities were found for that query.</p>
               )}
             </section>
           ) : null}
@@ -380,16 +387,18 @@ export default function FacilitiesView({ api }) {
                 <div className="card-title-group">
                   <h2>Clinician Authorisation Required</h2>
                   <p className="card-description">
-                    National facility onboarding requires an authorised clinician credential session before submitting Step 1 and Step 4.
+                    Facility registration requires an authorised clinician credential session before submitting clinic details.
                   </p>
                 </div>
-                <StatusBadge tone="warning" label="Authorisation Needed" />
+                <StatusBadge tone="warning" label="Awaiting approval" />
               </div>
-              <form className="form-grid" onSubmit={handleClinicianAuth}>
+              <form className="form-grid" onSubmit={handleClinicianAuth} autoComplete="off">
                 <label className="field">
                   <span className="field-label">Professional Handle</span>
                   <input
-                    placeholder="doctor@hpr.abdm"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="Enter professional handle"
                     value={authForm.hprId}
                     onChange={(e) => setAuthForm({ ...authForm, hprId: e.target.value })}
                     required
@@ -399,6 +408,7 @@ export default function FacilitiesView({ api }) {
                   <span className="field-label">Password</span>
                   <input
                     type="password"
+                    autoComplete="current-password"
                     value={authForm.password}
                     onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
                     required
@@ -422,7 +432,7 @@ export default function FacilitiesView({ api }) {
               <div className="card-title-group">
                 <h2>4-Step Facility Registration Wizard</h2>
                 <p className="card-description">
-                  Your official Facility ID is assigned once Step 4 (Final Submission) succeeds.
+                  Save clinic details step by step before submitting final facility registration.
                 </p>
               </div>
               {trackingId ? (
@@ -436,13 +446,13 @@ export default function FacilitiesView({ api }) {
               <span className={`step-chip ${step === 1 ? 'active' : step > 1 ? 'done' : ''}`}>1. Basic Details</span>
               <span className={`step-chip ${step === 2 ? 'active' : step > 2 ? 'done' : ''}`}>2. Operating Profile</span>
               <span className={`step-chip ${step === 3 ? 'active' : step > 3 ? 'done' : ''}`}>3. Specialities</span>
-              <span className={`step-chip ${step === 4 ? 'active' : createdFacilityId ? 'done' : ''}`}>4. Final Submit</span>
+              <span className={`step-chip ${step === 4 ? 'active' : submissionConfirmed ? 'done' : ''}`}>4. Final Submit</span>
             </div>
 
-            {createdFacilityId ? (
+            {submissionConfirmed ? (
               <div style={{ marginTop: '1rem' }}>
                 <AlertBanner tone="success" title="Facility Registration Complete">
-                  Official Facility ID assigned: <strong>{createdFacilityId}</strong>. Network service linking for this facility can be configured in Settings &rarr; Exchange &amp; Retention.
+                  Clinic facility registration has been submitted and confirmed in the healthcare directory.
                 </AlertBanner>
               </div>
             ) : null}
@@ -466,8 +476,8 @@ export default function FacilitiesView({ api }) {
                       value={form.ownershipCode}
                       onChange={(e) => setForm({ ...form, ownershipCode: e.target.value })}
                     >
-                      <option value="P">Private</option>
-                      <option value="G">Government</option>
+                      <option value="P">Private Clinic</option>
+                      <option value="G">Government Facility</option>
                       <option value="PP">Public-Private Partnership</option>
                     </select>
                   </label>
@@ -493,7 +503,7 @@ export default function FacilitiesView({ api }) {
                   </label>
 
                   <label className="field">
-                    <span className="field-label">State LGD Code</span>
+                    <span className="field-label">State Code</span>
                     <input
                       value={form.stateLGDCode}
                       onChange={(e) => setForm({ ...form, stateLGDCode: e.target.value })}
@@ -501,7 +511,7 @@ export default function FacilitiesView({ api }) {
                   </label>
 
                   <label className="field">
-                    <span className="field-label">District LGD Code</span>
+                    <span className="field-label">District Code</span>
                     <input
                       value={form.districtLGDCode}
                       onChange={(e) => setForm({ ...form, districtLGDCode: e.target.value })}
@@ -520,16 +530,19 @@ export default function FacilitiesView({ api }) {
                 <div className="stack">
                   <div className="kv-grid">
                     <div className="kv-item">
-                      <span className="kv-label">Tracking Reference</span>
-                      <span className="kv-val"><code>{trackingId}</code></span>
-                    </div>
-                    <div className="kv-item">
                       <span className="kv-label">Facility Name</span>
                       <span className="kv-val">{form.facilityName}</span>
                     </div>
+                    <div className="kv-item">
+                      <span className="kv-label">Ownership</span>
+                      <span className="kv-val">{OWNERSHIP_LABELS[form.ownershipCode] || form.ownershipCode}</span>
+                    </div>
                   </div>
-                  <p className="muted">Proceed to attach standard clinic operating metadata and national health programme links.</p>
+                  <p className="muted">Proceed to attach standard clinic operating hours and care service details.</p>
                   <div className="button-row">
+                    <button type="button" className="btn btn-secondary" onClick={() => setStep(1)} disabled={busy}>
+                      Back
+                    </button>
                     <button type="button" className="btn btn-primary" onClick={handleStep2Additional} disabled={busy}>
                       Save Operating Profile &amp; Continue
                     </button>
@@ -547,6 +560,9 @@ export default function FacilitiesView({ api }) {
                     />
                   </label>
                   <div className="button-row">
+                    <button type="button" className="btn btn-secondary" onClick={() => setStep(2)} disabled={busy}>
+                      Back
+                    </button>
                     <button type="button" className="btn btn-primary" onClick={handleStep3Detailed} disabled={busy}>
                       Save Specialities &amp; Review
                     </button>
@@ -562,8 +578,8 @@ export default function FacilitiesView({ api }) {
                       <span className="kv-val">{form.facilityName}</span>
                     </div>
                     <div className="kv-item">
-                      <span className="kv-label">Tracking Reference</span>
-                      <span className="kv-val"><code>{trackingId}</code></span>
+                      <span className="kv-label">Address</span>
+                      <span className="kv-val">{[form.addressLine1, form.pincode].filter(Boolean).join(', ')}</span>
                     </div>
                     <div className="kv-item">
                       <span className="kv-label">Specialities</span>
@@ -571,6 +587,9 @@ export default function FacilitiesView({ api }) {
                     </div>
                   </div>
                   <div className="button-row">
+                    <button type="button" className="btn btn-secondary" onClick={() => setStep(3)} disabled={busy}>
+                      Back
+                    </button>
                     <button type="button" className="btn btn-primary" onClick={handleStep4Submit} disabled={busy}>
                       {busy ? 'Submitting Facility...' : 'Submit Final Facility Registration'}
                     </button>
@@ -581,6 +600,39 @@ export default function FacilitiesView({ api }) {
           </section>
         </div>
       ) : null}
+
+      <Modal
+        open={Boolean(selectedFacility)}
+        onClose={() => setSelectedFacility(null)}
+        title={selectedFacility?.facility_name || 'Facility Profile'}
+        subtitle="Healthcare facility overview"
+      >
+        {selectedFacility ? (
+          <div className="kv-grid">
+            <div className="kv-item">
+              <span className="kv-label">Facility Name</span>
+              <span className="kv-val">{selectedFacility.facility_name}</span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Facility Type</span>
+              <span className="kv-val">{OWNERSHIP_LABELS[selectedFacility.ownership_code] || selectedFacility.ownership_code || 'Clinic'}</span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Address</span>
+              <span className="kv-val">{[selectedFacility.address_line1, selectedFacility.pincode].filter(Boolean).join(', ') || '—'}</span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Registration Status</span>
+              <span className="kv-val">
+                <StatusBadge
+                  tone={mapFacilityStatus(selectedFacility).tone}
+                  label={mapFacilityStatus(selectedFacility).label}
+                />
+              </span>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

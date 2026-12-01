@@ -222,10 +222,13 @@ export function createHipRepository(pool) {
     async listLinkRequests() {
       assertPool();
       const res = await pool.query(
-        `SELECT id, flow_type, request_id, transaction_id, link_ref_number, abha_address, child_id,
-                care_context_refs, status, http_status, error_code, error_message, created_at, updated_at
-         FROM hip_link_requests
-         ORDER BY created_at DESC
+        `SELECT hlr.id, hlr.flow_type, hlr.request_id, hlr.transaction_id, hlr.link_ref_number,
+                hlr.abha_address, hlr.child_id, hlr.care_context_refs, hlr.status,
+                hlr.http_status, hlr.error_code, hlr.error_message, hlr.created_at, hlr.updated_at,
+                c.full_name AS child_name
+         FROM hip_link_requests hlr
+         LEFT JOIN children c ON c.id = hlr.child_id
+         ORDER BY hlr.created_at DESC
          LIMIT 50`
       );
       return res.rows;

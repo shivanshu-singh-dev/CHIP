@@ -3,7 +3,7 @@ import { SUPPORTED_M2_HI_TYPES } from '../fhir/profiles.js';
 import { validateFhirDocumentBundle } from '../fhir/bundleValidator.js';
 import { decryptHealthInformation, generateEphemeralKeyMaterial } from '../m2/fideliusCrypto.js';
 import { decryptAtRest, encryptAtRest } from '../../utils/keyVault.js';
-import { validateDataPushUrl } from '../../utils/validation.js';
+import { validateConfiguredDataReceiptUrl } from '../../utils/validation.js';
 import { createOutboundOutbox } from '../abdm/outboundOutbox.js';
 
 export const ABDM_PURPOSE_CODES = {
@@ -79,12 +79,18 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
   function getReadiness() {
     const hiuConfigured = Boolean(config.abdm.hiuConfigured);
     const callbackConfigured = Boolean(config.abdm.bridgeCallbackUrl);
+    const receiptCheck = validateConfiguredDataReceiptUrl(config.abdm.hiuDataPushUrl, {
+      requirePublicHttps: Boolean(config.requirePublicHttps),
+      bridgeCallbackUrl: config.abdm.bridgeCallbackUrl
+    });
     const blockers = [];
     const warnings = [];
 
     if (!hiuConfigured) {
       blockers.push('ABDM_HIU_ID is not configured (set a valid NHPR/HIU ID in .env).');
     }
+    blockers.push(...receiptCheck.errors);
+    warnings.push(...receiptCheck.warnings);
     if (!callbackConfigured) {
       warnings.push(
         'ABDM_BRIDGE_CALLBACK_URL is not configured; outbound HIU calls may be accepted (202) but ABDM callbacks will have nowhere to arrive.'
@@ -95,7 +101,9 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
       hiuId: config.abdm.hiuId || null,
       hiuName: config.abdm.hiuName,
       hiuConfigured,
-      hiuDataPushUrl: config.abdm.hiuDataPushUrl,
+      hiuDataPushUrl: receiptCheck.normalizedUrl || config.abdm.hiuDataPushUrl,
+      dataReceiptConfigured: receiptCheck.valid,
+      integrationMode: config.integrationMode || 'local',
       bridgeCallbackUrl: config.abdm.bridgeCallbackUrl || null,
       callbackConfigured,
       supportedPurposes: ABDM_PURPOSE_CODES,
@@ -438,10 +446,17 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         throw err;
       }
 
-      const dataPushUrl = validateDataPushUrl(
-        config.abdm.hiuDataPushUrl,
-        config.requirePublicHttps ? 'production' : config.nodeEnv
-      );
+      const receiptCheck = validateConfiguredDataReceiptUrl(config.abdm.hiuDataPushUrl, {
+        requirePublicHttps: Boolean(config.requirePublicHttps),
+        bridgeCallbackUrl: config.abdm.bridgeCallbackUrl
+      });
+      if (!receiptCheck.valid) {
+        const err = new Error(receiptCheck.errors[0]);
+        err.status = 400;
+        err.code = 'INVALID_DATA_PUSH_URL';
+        throw err;
+      }
+      const dataPushUrl = receiptCheck.normalizedUrl;
 
       if (config.keyEncryptionKeyInvalid) {
         const err = new Error('Invalid CHIP_KEY_ENCRYPTION_KEY configuration: must be a 32-byte hex or base64 key.');

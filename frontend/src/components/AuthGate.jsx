@@ -79,7 +79,7 @@ export default function AuthGate({ api, needsBootstrap, onAuthenticated }) {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. clinic.admin"
+              placeholder="Enter username"
               required
             />
           </label>

@@ -78,14 +78,22 @@ export function buildConfig(env = process.env) {
     Number.parseInt(env.ABDM_DATA_PUSH_TIMEOUT_MS || '15000', 10) || 15000
   );
 
+  const integrationMode = (env.ABDM_INTEGRATION_MODE || 'local').trim().toLowerCase();
+  const requirePublicHttps =
+    String(env.ABDM_REQUIRE_PUBLIC_HTTPS || 'false').toLowerCase() === 'true' ||
+    nodeEnv === 'production' ||
+    integrationMode === 'integration' ||
+    integrationMode === 'external';
+
   return {
     nodeEnv,
+    integrationMode,
     port,
     frontendOrigin: (env.FRONTEND_ORIGIN || 'http://localhost:5173').trim(),
     databaseUrl: rawDatabaseUrl,
     databaseConfigured: Boolean(rawDatabaseUrl) && !hasPlaceholderPassword,
     pgSsl: String(env.PG_SSL || 'false').toLowerCase() === 'true',
-    requirePublicHttps: String(env.ABDM_REQUIRE_PUBLIC_HTTPS || 'false').toLowerCase() === 'true',
+    requirePublicHttps,
     keyEncryptionKey,
     keyEncryptionKeyConfigured: Boolean(parsedKeyEnc),
     keyEncryptionKeyInvalid,

@@ -41,7 +41,14 @@ const PAGE_LABELS = {
   consent: 'Consent & Access',
   professionals: 'Healthcare Professionals',
   facilities: 'Healthcare Facilities',
-  settings: 'Settings & Administration'
+  settings: 'Settings'
+};
+
+const ROLE_LABELS = {
+  admin: 'Administrator',
+  clinician: 'Clinician',
+  staff: 'Clinic Staff',
+  operator: 'Clinic Staff'
 };
 
 export default function App({ api = defaultApi, fetcher = null }) {
@@ -178,7 +185,7 @@ export default function App({ api = defaultApi, fetcher = null }) {
 
         <div className="sidebar-footer">
           <div>Child Health Infrastructure Platform</div>
-          <div style={{ marginTop: '0.2rem', opacity: 0.78 }}>ABDM Connected Care Network</div>
+          <div style={{ marginTop: '0.2rem', opacity: 0.78 }}>Paediatric Care Workspace</div>
         </div>
       </aside>
 
@@ -200,8 +207,9 @@ export default function App({ api = defaultApi, fetcher = null }) {
             {operatorInfo?.authenticated && operatorInfo.operator ? (
               <>
                 <div className="operator-pill">
-                  <span>{operatorInfo.operator.username}</span>
-                  <span className="operator-role">{operatorInfo.operator.role}</span>
+                  <span className="operator-role">
+                    {ROLE_LABELS[operatorInfo.operator.role] || 'Clinic Staff'}
+                  </span>
                 </div>
                 <button type="button" className="btn btn-subtle btn-sm" onClick={handleLogout}>
                   <Icon name="logout" size={15} />
@@ -249,9 +257,7 @@ export default function App({ api = defaultApi, fetcher = null }) {
           {section === 'settings' ? (
             <SettingsView
               api={effectiveApi}
-              foundationData={foundationData}
               operatorInfo={operatorInfo}
-              onRefreshFoundation={refresh}
               onLogout={handleLogout}
             />
           ) : null}

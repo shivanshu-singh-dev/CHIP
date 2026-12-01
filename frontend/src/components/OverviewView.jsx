@@ -22,17 +22,17 @@ const PURPOSE_LABELS = {
 
 function mapConsentBadge(status) {
   const s = String(status || '').toUpperCase();
-  if (s === 'GRANTED') return { tone: 'success', label: 'Granted' };
-  if (s === 'DENIED') return { tone: 'danger', label: 'Denied' };
-  if (s === 'REVOKED') return { tone: 'danger', label: 'Revoked' };
+  if (s === 'GRANTED') return { tone: 'success', label: 'Approved' };
+  if (s === 'DENIED') return { tone: 'danger', label: 'Declined' };
+  if (s === 'REVOKED') return { tone: 'danger', label: 'Declined' };
   if (s === 'EXPIRED') return { tone: 'neutral', label: 'Expired' };
-  return { tone: 'warning', label: 'Awaiting Patient Response' };
+  return { tone: 'warning', label: 'Awaiting approval' };
 }
 
 function mapLinkBadge(linkStatus) {
-  if (linkStatus === 'linked') return { tone: 'success', label: 'Linked' };
-  if (linkStatus === 'pending') return { tone: 'warning', label: 'Link Pending' };
-  return { tone: 'neutral', label: 'Not Linked' };
+  if (linkStatus === 'linked') return { tone: 'success', label: 'Available' };
+  if (linkStatus === 'pending') return { tone: 'warning', label: 'Awaiting approval' };
+  return { tone: 'neutral', label: 'Available Locally' };
 }
 
 export default function OverviewView({ api, onNavigate }) {
@@ -119,7 +119,7 @@ export default function OverviewView({ api, onNavigate }) {
           </div>
           <div className="metric-value">{records.length}</div>
           <p className="metric-note">
-            {unlinkedCount > 0 ? `${unlinkedCount} episode(s) awaiting ABHA link` : 'All care episodes linked'}
+            {unlinkedCount > 0 ? `${unlinkedCount} episode(s) awaiting patient linkage` : 'All care episodes linked'}
           </p>
         </article>
 
@@ -198,7 +198,7 @@ export default function OverviewView({ api, onNavigate }) {
             <div className="card-title-group">
               <h2>Consent &amp; Access Activity</h2>
               <p className="card-description">
-                Patients or guardians review and approve record access requests directly from their personal ABHA app.
+                Patients or guardians review and approve record access requests directly from their personal health app.
               </p>
             </div>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate?.('consent')}>
@@ -224,7 +224,7 @@ export default function OverviewView({ api, onNavigate }) {
                 return (
                   <div key={cr.id} className="entity-row">
                     <div>
-                      <strong>{cr.patient_abha_address}</strong>
+                      <strong>{cr.child_name || 'External Patient Record Request'}</strong>
                       <div className="muted" style={{ fontSize: '0.84rem' }}>
                         {PURPOSE_LABELS[cr.purpose_code] || cr.purpose_code} &middot;{' '}
                         {(cr.hi_types || []).map((t) => RECORD_TYPE_LABELS[t] || t).join(', ')}

@@ -1,15 +1,16 @@
 /**
- * OpenAPI 3.0.3 specification for CHIP backend (Phase 1 foundation).
- * Additional M1 endpoints will be documented incrementally as each phase is implemented.
+ * OpenAPI 3.0.3 specification for the internal CHIP backend API.
+ * Intended strictly for backend developers and API integration testing at /api-docs.
+ * External ABDM/NHPR gateway contracts are documented separately in docs/ABDM_WORKFLOWS.md.
  */
 export function buildOpenApiSpec() {
   return {
     openapi: '3.0.3',
     info: {
-      title: 'CHIP — Child Health Infrastructure Platform API',
-      version: '0.7.0',
+      title: 'CHIP — Child Health Infrastructure Platform Internal API',
+      version: '1.0.0',
       description:
-        'ABDM HIE-CM v3 sandbox prototype API (Milestones 1–4). Provides health/DB readiness, M1 ABHA enrolment/login/profile/guardian-child linkage, M2 HIP clinical FHIR R4 v6.5.0 records/linking/Fidelius transfer, M3 HIU consent/artefact/decryption/validation/retention, M4 HPR/HFR/Bridge registry workflows, and local operator authentication.'
+        'Internal CHIP backend API for local clinical operations, PostgreSQL persistence, FHIR R4 Bundle preparation/validation, and mediated ABDM HIE-CM v3 / NHPR sandbox workflows. All /api/m1–/api/m4 endpoints (except /api/m3/data-push) require an authenticated operator session when CHIP_OPERATOR_AUTH_ENABLED=true.'
     },
     servers: [
       {
@@ -17,20 +18,125 @@ export function buildOpenApiSpec() {
         description: 'Local development server'
       }
     ],
+    components: {
+      securitySchemes: {
+        cookieAuth: {
+          type: 'apiKey',
+          in: 'cookie',
+          name: 'chip_operator_session',
+          description: 'HttpOnly signed operator session cookie issued by POST /api/operator/login'
+        },
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'Bearer session token (operator auth or ABDM Gateway callback token on /api/v3/*)'
+        }
+      },
+      schemas: {
+        ErrorResponse: {
+          type: 'object',
+          properties: {
+            error: { type: 'string', example: 'Validation failed for request payload.' },
+            code: { type: 'string', example: 'VALIDATION_ERROR' }
+          }
+        }
+      }
+    },
     tags: [
       { name: 'Health', description: 'Service and PostgreSQL readiness endpoints' },
-      { name: 'M1 Capabilities', description: 'M1 identity configuration and sandbox readiness status' },
-      { name: 'M1 Enrolment', description: 'Parent/Guardian Aadhaar OTP ABHA enrolment workflows' },
-      { name: 'M1 Authentication', description: 'Aadhaar OTP and Mobile OTP ABHA login and token refresh' },
-      { name: 'M1 Profile & Child Link', description: 'ABHA profile sync and Guardian-to-Child internal linkage' },
-      { name: 'M2 Clinical Records & FHIR', description: 'Care contexts, pediatric clinical records, and NRCeS FHIR R4 v6.5.0 validation' },
-      { name: 'M2 HIP Linking', description: 'Link token generation, HIP-initiated linking, context notify, and SMS notify' },
+      { name: 'Operator Auth', description: 'Internal operator authentication, bootstrap, and session management' },
+      { name: 'M1 Capabilities', description: 'Identity configuration and readiness metadata' },
+      { name: 'M1 Enrolment', description: 'Guardian Aadhaar OTP ABHA enrolment workflows' },
+      { name: 'M1 Authentication', description: 'Aadhaar OTP and Mobile OTP login and token refresh' },
+      { name: 'M1 Profile & Child Link', description: 'ABHA profile sync and guardian-child linkage' },
+      { name: 'M2 Clinical Records & FHIR', description: 'Care contexts, child clinical records, and NRCeS FHIR R4 v6.5.0 validation' },
+      { name: 'M2 HIP Linking', description: 'Link token generation, HIP-initiated linking, context notify, SMS notify, and notification retry' },
       { name: 'M2 ABDM Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for linking, discovery, consent, and data flow' },
-      { name: 'M3 HIU Consent & Data Flow', description: 'Consent request initiation, artefact fetch, health-info request, data-push receiver, and received records' },
+      { name: 'M3 HIU Consent & Data Flow', description: 'Consent requests, artefacts, health-info requests, data-push receiver, retention cleanup, and received records' },
       { name: 'M3 HIU Callbacks', description: 'Inbound ABDM Gateway v3 callbacks for HIU consent and health-information flows' },
-      { name: 'M4 HPR & HFR Registries', description: 'HP-ID Aadhaar link/auth, HPR registration/lookup, HFR 4-step onboarding/search, and Facility-to-Bridge linkage' }
+      { name: 'M4 HPR & HFR Registries', description: 'Professional verification/registration, masters lookup, facility deduplication/4-step onboarding, and bridge linkage' }
     ],
     paths: {
+      '/api/operator/me': {
+        get: {
+          tags: ['Operator Auth'],
+          summary: 'Inspect current operator authentication state and whether first-time bootstrap is needed',
+          responses: {
+            200: {
+              description: 'Authentication and operator role summary',
+              content: {
+                'application/json': {
+                  example: {
+                    authEnabled: true,
+                    authenticated: true,
+                    needsBootstrap: false,
+                    operator: { id: '00000000-0000-4000-8000-000000000001', username: 'clinic.staff', role: 'admin' }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      '/api/operator/register': {
+        post: {
+          tags: ['Operator Auth'],
+          summary: 'Bootstrap initial admin operator or create additional staff/admin operator (admin only)',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['username', 'password'],
+                  properties: {
+                    username: { type: 'string', minLength: 3, example: 'clinic.nurse' },
+                    password: { type: 'string', minLength: 8, format: 'password', example: 'SyntheticPass#2026' },
+                    role: { type: 'string', enum: ['admin', 'clinician', 'staff', 'operator'], example: 'staff' }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            201: { description: 'Operator account created' },
+            400: { description: 'Validation error (invalid username, password < 8 chars, or invalid role)' },
+            403: { description: 'Admin session required once initial admin exists' }
+          }
+        }
+      },
+      '/api/operator/login': {
+        post: {
+          tags: ['Operator Auth'],
+          summary: 'Authenticate clinic operator and issue HttpOnly session cookie',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['username', 'password'],
+                  properties: {
+                    username: { type: 'string', example: 'clinic.admin' },
+                    password: { type: 'string', format: 'password', example: 'SyntheticPass#2026' }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: { description: 'Authenticated; HttpOnly cookie set' },
+            401: { description: 'Invalid credentials' }
+          }
+        }
+      },
+      '/api/operator/logout': {
+        post: {
+          tags: ['Operator Auth'],
+          summary: 'Revoke active operator session cookie and Bearer token',
+          responses: { 200: { description: 'Signed out' } }
+        }
+      },
       '/api/health': {
         get: {
           tags: ['Health'],
@@ -373,6 +479,20 @@ export function buildOpenApiSpec() {
           responses: { 202: { description: 'Accepted by ABDM; awaiting /v3/link/on_carecontext' } }
         }
       },
+      '/api/m2/notifications/{transactionId}/retry': {
+        post: {
+          tags: ['M2 HIP Linking'],
+          security: [{ cookieAuth: [] }, { bearerAuth: [] }],
+          summary: 'Retry pending or failed ABDM HIP transfer status notification (/health-information/notify)',
+          parameters: [{ name: 'transactionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            202: { description: 'Notification retried' },
+            401: { description: 'Operator authentication required' },
+            404: { description: 'Unknown transactionId' },
+            502: { description: 'Outbound gateway notification failed' }
+          }
+        }
+      },
       '/api/m2/link/context/notify': {
         post: {
           tags: ['M2 HIP Linking'],
@@ -607,6 +727,7 @@ export function buildOpenApiSpec() {
       '/api/m4/hpr/masters/{type}': {
         get: {
           tags: ['M4 HPR & HFR Registries'],
+          security: [{ cookieAuth: [] }, { bearerAuth: [] }],
           summary: 'Fetch HPR master reference data (categories, states, councils, systemsOfMedicine)',
           parameters: [
             {
@@ -616,21 +737,65 @@ export function buildOpenApiSpec() {
               schema: { type: 'string', enum: ['categories', 'states', 'medicalCouncils', 'nurseCouncils', 'systemsOfMedicine'] }
             }
           ],
-          responses: { 200: { description: 'Master data values' }, 400: { description: 'Unsupported master type' } }
+          responses: {
+            200: {
+              description: 'Master data values',
+              content: {
+                'application/json': {
+                  example: { type: 'categories', data: [{ id: 1, name: 'Doctor' }, { id: 2, name: 'Nurse' }] }
+                }
+              }
+            },
+            400: { description: 'Unsupported master type or missing sandbox credentials' },
+            401: { description: 'Operator authentication required' }
+          }
         }
       },
       '/api/m4/hfr/search': {
         post: {
           tags: ['M4 HPR & HFR Registries'],
+          security: [{ cookieAuth: [] }, { bearerAuth: [] }],
           summary: 'Search HFR facilities (/FacilityManagement/v1.5/facility/search)',
-          responses: { 200: { description: 'Matching facilities' } }
+          requestBody: {
+            required: false,
+            content: {
+              'application/json': {
+                example: { facilityName: 'Sunrise Child Health Clinic', page: 1, resultsPerPage: 10 }
+              }
+            }
+          },
+          responses: { 200: { description: 'Matching facilities' }, 400: { description: 'Invalid search filter format' }, 401: { description: 'Operator authentication required' } }
         }
       },
       '/api/m4/hfr/deduplicate': {
         post: {
           tags: ['M4 HPR & HFR Registries'],
+          security: [{ cookieAuth: [] }, { bearerAuth: [] }],
           summary: 'Check HFR address/facility deduplication before onboarding',
-          responses: { 200: { description: 'Deduplication matches' } }
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string', example: 'Sunrise Child Health Clinic' },
+                    address: { type: 'string', example: '14 MG Road' },
+                    district: { type: 'string', example: 'Bengaluru Urban' },
+                    subDistrict: { type: 'string', example: 'Bengaluru North' },
+                    village: { type: 'string' },
+                    geolocation: { type: 'string' },
+                    facilityId: { type: 'string' }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: { description: 'Deduplication check results' },
+            400: { description: 'Validation error or missing credentials' },
+            401: { description: 'Operator authentication required' }
+          }
         }
       },
       '/api/m4/hfr/facilities/basic': {

@@ -200,11 +200,13 @@ export function createHiuRepository(pool) {
     async listArtefacts() {
       assertPool();
       const res = await pool.query(
-        `SELECT id, artefact_id, consent_request_id, child_id, patient_abha_address, hip_id, hiu_id,
-                purpose_code, status, hi_types, care_contexts, date_from, date_to, data_erase_at,
-                fetched_at, created_at
-         FROM hiu_consent_artefacts
-         ORDER BY created_at DESC
+        `SELECT a.id, a.artefact_id, a.consent_request_id, a.child_id, a.patient_abha_address,
+                a.hip_id, a.hiu_id, a.purpose_code, a.status, a.hi_types, a.care_contexts,
+                a.date_from, a.date_to, a.data_erase_at, a.fetched_at, a.created_at,
+                c.full_name AS child_name
+         FROM hiu_consent_artefacts a
+         LEFT JOIN children c ON c.id = a.child_id
+         ORDER BY a.created_at DESC
          LIMIT 50`
       );
       return res.rows;
@@ -331,6 +333,7 @@ export function createHiuRepository(pool) {
 
     async cleanupExpiredData() {
       assertPool();
+      const startedAt = new Date();
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
@@ -365,21 +368,63 @@ export function createHiuRepository(pool) {
            RETURNING dr.id`
         );
         const artRes = await client.query(
-          `UPDATE hiu_consent_artefacts
-           SET status = 'EXPIRED', updated_at = NOW()
-           WHERE status = 'GRANTED'
-             AND data_erase_at IS NOT NULL
-             AND data_erase_at <= NOW()
+          `UPDATE hiu_consent_artefacts a
+           SET status = 'EXPIRED',
+               raw_artefact = NULL,
+               updated_at = NOW()
+           WHERE a.data_erase_at IS NOT NULL
+             AND a.data_erase_at <= NOW()
+             AND (a.status = 'GRANTED' OR a.raw_artefact IS NOT NULL)
+             AND NOT EXISTS (
+               SELECT 1 FROM hiu_data_requests dr
+               WHERE dr.artefact_id = a.artefact_id
+                 AND (dr.tx_status IN ('sent', 'accepted_waiting', 'acknowledged', 'data_received', 'decrypted') OR dr.notify_status = 'failed')
+             )
+           RETURNING a.id`
+        );
+        const reqRes = await client.query(
+          `UPDATE hiu_consent_requests
+           SET consent_status = 'EXPIRED',
+               status_updated_at = NOW(),
+               updated_at = NOW()
+           WHERE consent_status IN ('REQUESTED', 'GRANTED')
+             AND COALESCE(data_erase_at, consent_expiry) IS NOT NULL
+             AND COALESCE(data_erase_at, consent_expiry) <= NOW()
            RETURNING id`
         );
-        await client.query('COMMIT');
-        return {
+
+        const summary = {
           erasedRecordsCount: recRes.rowCount || 0,
           erasedKeysCount: keyRes.rowCount || 0,
-          expiredArtefactsCount: artRes.rowCount || 0
+          expiredArtefactsCount: artRes.rowCount || 0,
+          expiredRequestsCount: reqRes.rowCount || 0
         };
+
+        await client.query(
+          `INSERT INTO retention_cleanup_runs (
+             started_at, completed_at, status,
+             erased_records_count, erased_keys_count, expired_artefacts_count, expired_requests_count
+           ) VALUES ($1, NOW(), 'completed', $2, $3, $4, $5)`,
+          [
+            startedAt.toISOString(),
+            summary.erasedRecordsCount,
+            summary.erasedKeysCount,
+            summary.expiredArtefactsCount,
+            summary.expiredRequestsCount
+          ]
+        );
+        await client.query('COMMIT');
+        return summary;
       } catch (err) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => null);
+        // Record failure outcome outside rolled-back transaction (sanitized, no PHI/IDs).
+        await pool
+          .query(
+            `INSERT INTO retention_cleanup_runs (started_at, completed_at, status, error_message)
+             VALUES ($1, NOW(), 'failed', $2)`,
+            [startedAt.toISOString(), String(err.message || 'Retention cleanup failed').slice(0, 240)]
+          )
+          .catch(() => null);
         throw err;
       } finally {
         client.release();
@@ -389,12 +434,14 @@ export function createHiuRepository(pool) {
     async listDataRequests() {
       assertPool();
       const res = await pool.query(
-        `SELECT id, artefact_id, child_id, request_id, transaction_id, data_push_url,
-                date_from, date_to, tx_status, error_code, error_message,
-                notify_status, notify_attempts, notify_last_error,
-                receipt_notified_at, created_at
-         FROM hiu_data_requests
-         ORDER BY created_at DESC
+        `SELECT dr.id, dr.artefact_id, dr.child_id, dr.request_id, dr.transaction_id, dr.data_push_url,
+                dr.date_from, dr.date_to, dr.tx_status, dr.error_code, dr.error_message,
+                dr.notify_status, dr.notify_attempts, dr.notify_last_error,
+                dr.receipt_notified_at, dr.created_at,
+                c.full_name AS child_name
+         FROM hiu_data_requests dr
+         LEFT JOIN children c ON c.id = dr.child_id
+         ORDER BY dr.created_at DESC
          LIMIT 50`
       );
       return res.rows;

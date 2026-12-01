@@ -19,9 +19,9 @@ const RECORD_TYPE_LABELS = {
 };
 
 function mapLinkStatusBadge(linkStatus) {
-  if (linkStatus === 'linked') return { tone: 'success', label: 'Linked' };
-  if (linkStatus === 'pending') return { tone: 'warning', label: 'Link Pending' };
-  return { tone: 'neutral', label: 'Not Linked' };
+  if (linkStatus === 'linked') return { tone: 'success', label: 'Completed' };
+  if (linkStatus === 'pending') return { tone: 'warning', label: 'Awaiting approval' };
+  return { tone: 'neutral', label: 'Available Locally' };
 }
 
 function formatClinicalFieldLabel(key) {
@@ -37,7 +37,6 @@ export default function HealthRecordsView({ api, onNavigate }) {
   const [records, setRecords] = useState([]);
   const [dashboard, setDashboard] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
-  const [showTechnicalFhir, setShowTechnicalFhir] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -86,8 +85,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
           childId: list[0].id,
           name: list[0].full_name || '',
           gender: list[0].gender || 'M',
-          yearOfBirth: list[0].date_of_birth ? String(list[0].date_of_birth).slice(0, 4) : '2022',
-          abhaAddress: list[0].child_abha_address || list[0].abha_address || ''
+          yearOfBirth: list[0].date_of_birth ? String(list[0].date_of_birth).slice(0, 4) : '2022'
         }));
       }
     }
@@ -114,7 +112,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
       name: child?.full_name || prev.name,
       gender: child?.gender || prev.gender,
       yearOfBirth: child?.date_of_birth ? String(child.date_of_birth).slice(0, 4) : prev.yearOfBirth,
-      abhaAddress: child?.child_abha_address || child?.abha_address || prev.abhaAddress
+      abhaAddress: ''
     }));
   }
 
@@ -163,9 +161,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
     }
 
     const typeLabel = RECORD_TYPE_LABELS[res.body.healthRecord?.hi_type] || res.body.healthRecord?.hi_type;
-    setStatusMessage(
-      `Saved ${typeLabel} under care episode ${res.body.careContext?.reference_number}. Clinical validation passed.`
-    );
+    setStatusMessage(`${typeLabel} documented and saved to the patient chart.`);
     setSubTab('records');
     await refreshAll();
   }
@@ -177,7 +173,6 @@ export default function HealthRecordsView({ api, onNavigate }) {
       setErrorMessage(res?.body?.error || 'Failed to load clinical record details.');
       return;
     }
-    setShowTechnicalFhir(false);
     setSelectedRecord(res.body.record);
   }
 
@@ -185,9 +180,10 @@ export default function HealthRecordsView({ api, onNavigate }) {
     setBusy(true);
     setErrorMessage('');
     setStatusMessage('');
+    const address = linkForm.abhaAddress.trim();
     const res = await api.generateM2LinkToken({
       childId: linkForm.childId || undefined,
-      abhaAddress: linkForm.abhaAddress,
+      abhaAddress: address,
       name: linkForm.name,
       gender: linkForm.gender,
       yearOfBirth: Number(linkForm.yearOfBirth)
@@ -199,8 +195,8 @@ export default function HealthRecordsView({ api, onNavigate }) {
     }
     setStatusMessage(
       res.body.reused
-        ? `Using active link authorisation for ${linkForm.abhaAddress}.`
-        : `Link authorisation request submitted for ${linkForm.abhaAddress}. Confirmation will update automatically.`
+        ? 'Active patient link authorisation is already available.'
+        : 'Link authorisation request submitted. Status will update once confirmed.'
     );
     await refreshAll();
   }
@@ -209,25 +205,25 @@ export default function HealthRecordsView({ api, onNavigate }) {
     setBusy(true);
     setErrorMessage('');
     setStatusMessage('');
+    const address = linkForm.abhaAddress.trim();
     const res = await api.linkM2CareContexts({
       childId: linkForm.childId || undefined,
-      abhaAddress: linkForm.abhaAddress,
+      abhaAddress: address,
       careContextReferences: [linkForm.careContextReference]
     });
     setBusy(false);
+    setLinkForm((prev) => ({ ...prev, abhaAddress: '' }));
     if (!res?.ok) {
       setErrorMessage(res?.body?.error || 'Care episode linking request failed.');
       return;
     }
-    setStatusMessage(
-      `Care episode link request submitted for ${linkForm.careContextReference}. Status remains pending until confirmed by the health network.`
-    );
+    setStatusMessage('Care episode linking submitted and awaiting confirmation.');
     await refreshAll();
   }
 
   async function handleNotifyContextUpdate() {
-    if (!linkForm.abhaAddress || !linkForm.careContextReference) {
-      setErrorMessage('Select an ABHA address and linked care episode first.');
+    if (!linkForm.abhaAddress.trim() || !linkForm.careContextReference) {
+      setErrorMessage('Enter the verified ABHA address and select a care episode first.');
       return;
     }
     const matchingCc = careContexts.find((c) => c.reference_number === linkForm.careContextReference);
@@ -235,16 +231,17 @@ export default function HealthRecordsView({ api, onNavigate }) {
     setErrorMessage('');
     setStatusMessage('');
     const res = await api.notifyM2ContextChange({
-      abhaAddress: linkForm.abhaAddress,
+      abhaAddress: linkForm.abhaAddress.trim(),
       careContextReference: linkForm.careContextReference,
       hiTypes: matchingCc?.hi_type ? [matchingCc.hi_type] : ['ImmunizationRecord']
     });
     setBusy(false);
+    setLinkForm((prev) => ({ ...prev, abhaAddress: '' }));
     if (!res?.ok) {
       setErrorMessage(res?.body?.error || 'Could not send record update notification.');
       return;
     }
-    setStatusMessage(`Record update notification sent for ${linkForm.careContextReference}.`);
+    setStatusMessage('Record availability notification sent.');
   }
 
   async function handleSendSmsNotify() {
@@ -257,11 +254,12 @@ export default function HealthRecordsView({ api, onNavigate }) {
     setStatusMessage('');
     const res = await api.sendM2SmsNotify({ phoneNo: linkForm.smsPhoneNo.trim() });
     setBusy(false);
+    setLinkForm((prev) => ({ ...prev, smsPhoneNo: '' }));
     if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Could not queue SMS link alert.');
+      setErrorMessage(res?.body?.error || 'Could not queue SMS discovery alert.');
       return;
     }
-    setStatusMessage(`SMS discovery notification sent to ${linkForm.smsPhoneNo.trim()}.`);
+    setStatusMessage('SMS discovery notification queued cleanly.');
   }
 
   const linkRequests = dashboard?.linkRequests || [];
@@ -270,7 +268,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
     <div className="stack">
       <PageHeader
         title="Health Records"
-        description="Document paediatric immunisations, wellness checks, and consultations, and link episodes to a patient's ABHA locker."
+        description="Document paediatric immunisations, wellness checks, and consultations, and manage patient record availability."
         actions={
           <div className="button-row">
             <button type="button" className="btn btn-secondary" onClick={refreshAll} disabled={busy}>
@@ -316,7 +314,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
           className={`subtab ${subTab === 'linking' ? 'active' : ''}`}
           onClick={() => setSubTab('linking')}
         >
-          Record Linking ({careContexts.length})
+          Record Sharing &amp; Linking ({careContexts.length})
         </button>
       </div>
 
@@ -326,7 +324,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
             <div className="card-title-group">
               <h2>Documented Care Episodes &amp; Records</h2>
               <p className="card-description">
-                All entries are validated against national clinical document standards before becoming available for linking or sharing.
+                Clinical entries recorded by clinic practitioners for patient care and authorised sharing.
               </p>
             </div>
           </div>
@@ -347,12 +345,12 @@ export default function HealthRecordsView({ api, onNavigate }) {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Episode Ref</th>
-                    <th>Child</th>
+                    <th>Patient</th>
                     <th>Record Type</th>
-                    <th>Title</th>
-                    <th>ABHA Link Status</th>
-                    <th>Validation</th>
+                    <th>Summary / Title</th>
+                    <th>Clinician</th>
+                    <th>Date</th>
+                    <th>Availability</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -361,17 +359,16 @@ export default function HealthRecordsView({ api, onNavigate }) {
                     const linkBadge = mapLinkStatusBadge(r.link_status);
                     return (
                       <tr key={r.id}>
-                        <td>
-                          <code>{r.care_context_reference}</code>
-                        </td>
-                        <td>{r.child_name}</td>
+                        <td><strong>{r.child_name}</strong></td>
                         <td>{RECORD_TYPE_LABELS[r.hi_type] || r.hi_type}</td>
                         <td>{r.title}</td>
+                        <td>{r.practitioner_name || '—'}</td>
+                        <td>{r.recorded_at ? String(r.recorded_at).slice(0, 10) : '—'}</td>
                         <td>
-                          <StatusBadge tone={linkBadge.tone} label={linkBadge.label} />
-                        </td>
-                        <td>
-                          <StatusBadge tone={r.fhir_valid ? 'success' : 'danger'} label={r.fhir_valid ? 'Validated' : 'Needs Review'} />
+                          <StatusBadge
+                            tone={r.fhir_valid ? linkBadge.tone : 'danger'}
+                            label={r.fhir_valid ? linkBadge.label : 'Needs attention'}
+                          />
                         </td>
                         <td>
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleInspectRecord(r.id)}>
@@ -422,7 +419,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
                 >
                   {children.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.full_name} ({c.chip_patient_code})
+                      {c.full_name} ({String(c.date_of_birth || '').slice(0, 10) || 'Patient'})
                     </option>
                   ))}
                 </select>
@@ -542,7 +539,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
 
               <div className="button-row" style={{ gridColumn: '1 / -1' }}>
                 <button type="submit" className="btn btn-primary" disabled={busy}>
-                  {busy ? 'Validating & Saving...' : 'Save Clinical Record'}
+                  {busy ? 'Saving Record...' : 'Save Clinical Record'}
                 </button>
               </div>
             </form>
@@ -555,9 +552,9 @@ export default function HealthRecordsView({ api, onNavigate }) {
           <section className="card">
             <div className="card-header">
               <div className="card-title-group">
-                <h2>Link Care Episode to Patient ABHA</h2>
+                <h2>Link Care Episode to Patient Health Profile</h2>
                 <p className="card-description">
-                  Step 1 requests linking authorisation for a child&apos;s verified ABHA address. Step 2 links the selected care episode once authorised.
+                  Request linking authorisation for a verified patient health address and make the selected clinical episode available.
                 </p>
               </div>
             </div>
@@ -572,24 +569,26 @@ export default function HealthRecordsView({ api, onNavigate }) {
                   <option value="">-- Select Registered Child --</option>
                   {children.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.full_name} ({c.chip_patient_code})
+                      {c.full_name}
                     </option>
                   ))}
                 </select>
               </label>
 
               <label className="field">
-                <span className="field-label">Child ABHA Address</span>
+                <span className="field-label">Patient ABHA Address</span>
                 <input
-                  placeholder="childname@sbx"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Enter patient ABHA address"
                   value={linkForm.abhaAddress}
                   onChange={(e) => setLinkForm({ ...linkForm, abhaAddress: e.target.value })}
                 />
-                <span className="field-hint">Separate child ABHA address is required by clinic consent policy.</span>
+                <span className="field-hint">Masked on entry and never displayed after submission.</span>
               </label>
 
               <label className="field">
-                <span className="field-label">Patient Name (as on ABHA)</span>
+                <span className="field-label">Patient Name</span>
                 <input
                   value={linkForm.name}
                   onChange={(e) => setLinkForm({ ...linkForm, name: e.target.value })}
@@ -597,7 +596,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
               </label>
 
               <label className="field">
-                <span className="field-label">Care Episode Reference</span>
+                <span className="field-label">Care Episode</span>
                 <select
                   value={linkForm.careContextReference}
                   onChange={(e) => setLinkForm({ ...linkForm, careContextReference: e.target.value })}
@@ -605,21 +604,22 @@ export default function HealthRecordsView({ api, onNavigate }) {
                   <option value="">-- Select Care Episode --</option>
                   {careContexts.map((cc) => (
                     <option key={cc.id} value={cc.reference_number}>
-                      {cc.reference_number} ({RECORD_TYPE_LABELS[cc.hi_type] || cc.hi_type} &mdash; {mapLinkStatusBadge(cc.link_status).label})
+                      {cc.child_name ? `${cc.child_name} — ` : ''}
+                      {cc.display || RECORD_TYPE_LABELS[cc.hi_type] || cc.hi_type} ({mapLinkStatusBadge(cc.link_status).label})
                     </option>
                   ))}
                 </select>
               </label>
 
               <div className="button-row" style={{ gridColumn: '1 / -1' }}>
-                <button type="button" className="btn btn-secondary" onClick={handleGenerateLinkToken} disabled={busy || !linkForm.abhaAddress}>
+                <button type="button" className="btn btn-secondary" onClick={handleGenerateLinkToken} disabled={busy || !linkForm.abhaAddress.trim()}>
                   1. Request Link Authorisation
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary"
                   onClick={handleLinkCareContext}
-                  disabled={busy || !linkForm.careContextReference || !linkForm.abhaAddress}
+                  disabled={busy || !linkForm.careContextReference || !linkForm.abhaAddress.trim()}
                 >
                   <Icon name="link" size={15} />
                   <span>2. Link Care Episode</span>
@@ -628,7 +628,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
                   type="button"
                   className="btn btn-secondary"
                   onClick={handleNotifyContextUpdate}
-                  disabled={busy || !linkForm.careContextReference || !linkForm.abhaAddress}
+                  disabled={busy || !linkForm.careContextReference || !linkForm.abhaAddress.trim()}
                 >
                   Notify New Data
                 </button>
@@ -640,14 +640,14 @@ export default function HealthRecordsView({ api, onNavigate }) {
             <div className="card-header">
               <div className="card-title-group">
                 <h3>Patient SMS Discovery Alert</h3>
-                <p className="card-description">Optional notification prompting the parent or guardian to view newly created clinic records.</p>
+                <p className="card-description">Optional alert inviting the parent or guardian to view newly created clinic records.</p>
               </div>
             </div>
             <div className="form-grid">
               <label className="field">
                 <span className="field-label">Parent / Guardian Mobile</span>
                 <input
-                  placeholder="98XXXXXXXX"
+                  placeholder="10-digit mobile number"
                   value={linkForm.smsPhoneNo}
                   onChange={(e) => setLinkForm({ ...linkForm, smsPhoneNo: e.target.value })}
                 />
@@ -663,26 +663,28 @@ export default function HealthRecordsView({ api, onNavigate }) {
           {linkRequests.length > 0 ? (
             <section className="card">
               <div className="card-header">
-                <h3>Recent Linking Requests</h3>
+                <h3>Recent Linking Activity</h3>
               </div>
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>ABHA Address</th>
+                      <th>Patient</th>
                       <th>Episodes</th>
+                      <th>Date</th>
                       <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {linkRequests.slice(0, 8).map((lr) => (
                       <tr key={lr.id || lr.request_id}>
-                        <td>{lr.abha_address}</td>
-                        <td>{Array.isArray(lr.care_context_refs) ? lr.care_context_refs.join(', ') : '—'}</td>
+                        <td>{lr.child_name || 'Registered Patient'}</td>
+                        <td>{Array.isArray(lr.care_context_refs) ? `${lr.care_context_refs.length} care episode(s)` : '—'}</td>
+                        <td>{lr.created_at ? String(lr.created_at).slice(0, 10) : '—'}</td>
                         <td>
                           <StatusBadge
                             tone={lr.status === 'linked' ? 'success' : lr.status === 'refused' ? 'danger' : 'warning'}
-                            label={lr.status === 'linked' ? 'Linked' : lr.status === 'refused' ? 'Declined' : 'Awaiting Confirmation'}
+                            label={lr.status === 'linked' ? 'Completed' : lr.status === 'refused' ? 'Declined' : 'Awaiting approval'}
                           />
                         </td>
                       </tr>
@@ -697,10 +699,7 @@ export default function HealthRecordsView({ api, onNavigate }) {
 
       <Modal
         open={Boolean(selectedRecord)}
-        onClose={() => {
-          setSelectedRecord(null);
-          setShowTechnicalFhir(false);
-        }}
+        onClose={() => setSelectedRecord(null)}
         title={selectedRecord?.title || 'Clinical Record'}
         subtitle={
           selectedRecord
@@ -712,28 +711,28 @@ export default function HealthRecordsView({ api, onNavigate }) {
           <div className="stack">
             <div className="kv-grid">
               <div className="kv-item">
-                <span className="kv-label">Care Episode</span>
-                <span className="kv-val">
-                  <code>{selectedRecord.care_context_reference}</code>
-                </span>
+                <span className="kv-label">Patient</span>
+                <span className="kv-val">{selectedRecord.child_name || '—'}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Record Type</span>
+                <span className="kv-val">{RECORD_TYPE_LABELS[selectedRecord.hi_type] || selectedRecord.hi_type}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Record Date</span>
+                <span className="kv-val">{selectedRecord.recorded_at ? String(selectedRecord.recorded_at).slice(0, 10) : '—'}</span>
               </div>
               <div className="kv-item">
                 <span className="kv-label">Attending Clinician</span>
                 <span className="kv-val">{selectedRecord.practitioner_name || '—'}</span>
               </div>
               <div className="kv-item">
-                <span className="kv-label">Validation Status</span>
+                <span className="kv-label">Availability Status</span>
                 <span className="kv-val">
                   <StatusBadge
                     tone={selectedRecord.fhir_valid ? 'success' : 'danger'}
-                    label={selectedRecord.fhir_valid ? 'Validated' : 'Invalid'}
+                    label={selectedRecord.fhir_valid ? 'Available' : 'Needs attention'}
                   />
-                </span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Verification Digest</span>
-                <span className="kv-val">
-                  <code>{selectedRecord.bundle_sha256 ? `${selectedRecord.bundle_sha256.slice(0, 16)}...` : '—'}</code>
                 </span>
               </div>
             </div>
@@ -746,27 +745,6 @@ export default function HealthRecordsView({ api, onNavigate }) {
                     <span className="kv-val">{Array.isArray(v) ? v.join(', ') : String(v)}</span>
                   </div>
                 ))}
-              </div>
-            ) : null}
-
-            <div className="button-row">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setShowTechnicalFhir((prev) => !prev)}
-              >
-                {showTechnicalFhir ? 'Hide Technical View' : 'Technical View (FHIR Data)'}
-              </button>
-            </div>
-
-            {showTechnicalFhir ? (
-              <div className="stack-sm">
-                <p className="muted" style={{ fontSize: '0.82rem' }}>
-                  Standard Profile: <code>{selectedRecord.fhir_profile}</code>
-                </p>
-                <pre className="json-preview">
-                  {JSON.stringify(selectedRecord.fhir_bundle, null, 2)}
-                </pre>
               </div>
             ) : null}
           </div>

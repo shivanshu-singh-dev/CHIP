@@ -35,7 +35,10 @@ export function createM2RecordRepository(pool) {
       }
       const res = await pool.query(
         `SELECT c.id, c.chip_patient_code, c.full_name, c.date_of_birth, c.gender, c.child_abha_number,
-                g.id AS guardian_id, g.full_name AS guardian_name, g.preferred_abha_address AS guardian_abha_address
+                c.created_at, g.id AS guardian_id, g.full_name AS guardian_name,
+                g.preferred_abha_address AS guardian_abha_address,
+                gcl.relationship AS guardian_relationship,
+                g.kyc_verified AS guardian_kyc_verified
          FROM children c
          LEFT JOIN guardian_child_links gcl ON gcl.child_id = c.id AND gcl.is_primary = TRUE
          LEFT JOIN guardians g ON g.id = gcl.guardian_id

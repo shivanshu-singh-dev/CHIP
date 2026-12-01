@@ -2,11 +2,34 @@ import { useEffect, useState } from 'react';
 import { Icon } from './ui/Icon.jsx';
 import { AlertBanner, EmptyState, Modal, PageHeader, StatusBadge } from './ui/Primitives.jsx';
 
+const CATEGORY_LABELS = {
+  '1': 'Doctor / Medical Practitioner',
+  '2': 'Dentist',
+  '3': 'Nursing Professional',
+  Doctor: 'Doctor / Medical Practitioner',
+  Nurse: 'Nursing Professional',
+  Pharmacist: 'Pharmacist'
+};
+
+function mapRegistrationBadge(status) {
+  const s = String(status || '').toLowerCase();
+  if (s === 'verified' || s === 'approved' || s === 'active') {
+    return { tone: 'success', label: 'Approved' };
+  }
+  if (s === 'submitted') {
+    return { tone: 'success', label: 'Completed' };
+  }
+  if (s === 'rejected' || s === 'failed') {
+    return { tone: 'danger', label: 'Needs attention' };
+  }
+  return { tone: 'warning', label: 'Awaiting approval' };
+}
+
 export default function ProfessionalsView({ api }) {
   const [subTab, setSubTab] = useState('directory');
   const [dashboard, setDashboard] = useState(null);
   const [authSessionId, setAuthSessionId] = useState('');
-  const [activeClinician, setActiveClinician] = useState(null);
+  const [clinicianVerified, setClinicianVerified] = useState(false);
   const [aadhaarFlow, setAadhaarFlow] = useState(null);
   const [verifiedKyc, setVerifiedKyc] = useState(null);
 
@@ -22,13 +45,12 @@ export default function ProfessionalsView({ api }) {
   });
   const [lookupQuery, setLookupQuery] = useState('');
   const [lookupResult, setLookupResult] = useState(null);
-  const [showRawLookup, setShowRawLookup] = useState(false);
 
   const [profForm, setProfForm] = useState({
     fullName: '',
     categoryCode: '1',
     systemOfMedicine: 'Modern Medicine',
-    councilName: 'MCI',
+    councilName: 'National Medical Commission',
     registrationNumber: ''
   });
 
@@ -47,18 +69,13 @@ export default function ProfessionalsView({ api }) {
     const res = await api.getM4Dashboard();
     if (res?.ok) {
       setDashboard(res.body || null);
-      const facs = res.body?.facilities || [];
-      const profs = res.body?.professionals || [];
+      const facs = (res.body?.facilities || []).filter((f) => f.facility_id);
+      const profs = (res.body?.professionals || []).filter((p) => p.hpr_id_number);
       if (facs.length > 0 && !assignForm.facilityId) {
-        const firstSubmitted = facs.find((f) => f.facility_id);
-        if (firstSubmitted?.facility_id) {
-          setAssignForm((prev) => ({ ...prev, facilityId: firstSubmitted.facility_id }));
-        }
+        setAssignForm((prev) => ({ ...prev, facilityId: facs[0].facility_id }));
       }
       if (profs.length > 0 && !assignForm.hprIdNumber) {
-        if (profs[0]?.hpr_id_number) {
-          setAssignForm((prev) => ({ ...prev, hprIdNumber: profs[0].hpr_id_number }));
-        }
+        setAssignForm((prev) => ({ ...prev, hprIdNumber: profs[0].hpr_id_number }));
       }
     }
   }
@@ -74,16 +91,14 @@ export default function ProfessionalsView({ api }) {
     setStatusMessage('');
     const res = await api.loginM4HprPassword(loginForm);
     setBusy(false);
+    setLoginForm({ hprId: '', password: '' });
     if (!res?.ok) {
       setErrorMessage(res?.body?.error || 'Clinician sign-in failed.');
       return;
     }
     setAuthSessionId(res.body.authSessionId || '');
-    setActiveClinician({
-      handle: res.body.hprId || loginForm.hprId,
-      idNumber: res.body.hprIdNumber || null
-    });
-    setStatusMessage(`Clinician session verified for ${res.body.hprId || loginForm.hprId}.`);
+    setClinicianVerified(true);
+    setStatusMessage('Clinician identity session verified cleanly.');
     await refreshAll();
   }
 
@@ -122,7 +137,7 @@ export default function ProfessionalsView({ api }) {
     setAadhaarFlow((prev) => ({ ...prev, authenticated: Boolean(res.body.authenticated) }));
     setStatusMessage(
       res.body.authenticated
-        ? 'Aadhaar identity confirmed. Proceed to check or create the professional account.'
+        ? 'Aadhaar identity confirmed. Proceed to verify practitioner account status.'
         : 'Still waiting for Aadhaar authentication to be completed via the redirect link.'
     );
   }
@@ -141,10 +156,13 @@ export default function ProfessionalsView({ api }) {
     if (res.body.kycProfile?.name && !profForm.fullName) {
       setProfForm((prev) => ({ ...prev, fullName: res.body.kycProfile.name }));
     }
+    if (res.body.accountExists) {
+      setClinicianVerified(true);
+    }
     setStatusMessage(
       res.body.accountExists
-        ? `Existing Professional ID found (${res.body.hprIdNumber}). Clinician session is active.`
-        : 'Identity verified. No existing national Professional ID was found — complete the account form below to create one.'
+        ? 'Existing practitioner registration verified. Clinician session is active.'
+        : 'Identity verified. Complete the registration form below to establish a new practitioner profile.'
     );
   }
 
@@ -164,31 +182,43 @@ export default function ProfessionalsView({ api }) {
       hprId: hpidCreateForm.hprId
     });
     setBusy(false);
+    setHpidCreateForm({
+      mobileNumber: '',
+      otp: '',
+      firstName: '',
+      lastName: '',
+      email: '',
+      password: '',
+      hprId: ''
+    });
     if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Could not create clinician Professional ID.');
+      setErrorMessage(res?.body?.error || 'Could not create practitioner profile.');
       return;
     }
-    setActiveClinician({ handle: res.body.hprId, idNumber: res.body.hprIdNumber });
-    setStatusMessage(`Created Professional ID ${res.body.hprIdNumber || res.body.hprId}.`);
+    setClinicianVerified(true);
+    setStatusMessage('Practitioner identity account created cleanly.');
     await refreshAll();
   }
 
   async function handleLookupProfessional(e) {
     e.preventDefault();
-    if (!lookupQuery.trim()) return;
+    const trimmed = lookupQuery.trim();
+    if (!trimmed) return;
     setBusy(true);
     setErrorMessage('');
-    const isMobile = /^\d{10}$/.test(lookupQuery.trim());
-    const res = await api.lookupM4Professional(
-      isMobile ? { mobile: lookupQuery.trim() } : { hprId: lookupQuery.trim() }
-    );
+    const isMobile = /^\d{10}$/.test(trimmed);
+    const res = await api.lookupM4Professional(isMobile ? { mobile: trimmed } : { hprId: trimmed });
     setBusy(false);
+    setLookupQuery('');
     if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Clinician lookup did not find a match.');
+      setErrorMessage(res?.body?.error || 'Clinician lookup failed.');
       return;
     }
-    setShowRawLookup(false);
-    setLookupResult(res.body);
+    if (!res.body?.found) {
+      setErrorMessage('No registered healthcare professional matched that query.');
+      return;
+    }
+    setLookupResult(res.body.profile || res.body);
   }
 
   async function handleRegisterProfessional(e) {
@@ -217,7 +247,7 @@ export default function ProfessionalsView({ api }) {
       setErrorMessage(res?.body?.error || 'Clinician registration submission failed.');
       return;
     }
-    setStatusMessage(`Clinician registered cleanly (${res.body.professional?.hpr_id_number || 'Submitted'}).`);
+    setStatusMessage('Healthcare professional registration submitted cleanly.');
     setSubTab('directory');
     await refreshAll();
   }
@@ -230,12 +260,10 @@ export default function ProfessionalsView({ api }) {
     const res = await api.linkM4ProfessionalToFacility(assignForm);
     setBusy(false);
     if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Could not assign clinician to facility.');
+      setErrorMessage(res?.body?.error || 'Could not assign clinician to clinic roster.');
       return;
     }
-    setStatusMessage(
-      `Assigned clinician ${assignForm.hprIdNumber} to facility ${assignForm.facilityId} in the local clinic directory.`
-    );
+    setStatusMessage('Clinician added to the local clinic assignment roster.');
     await refreshAll();
   }
 
@@ -247,7 +275,7 @@ export default function ProfessionalsView({ api }) {
     <div className="stack">
       <PageHeader
         title="Healthcare Professionals"
-        description="Verify clinician credentials, register practitioners in the national healthcare registry, and assign clinic rosters."
+        description="Verify clinician credentials, submit professional registrations, and manage clinic assignments."
         actions={
           <div className="button-row">
             <button type="button" className="btn btn-secondary" onClick={refreshAll} disabled={busy}>
@@ -302,15 +330,17 @@ export default function ProfessionalsView({ api }) {
           <section className="card">
             <div className="card-header">
               <div className="card-title-group">
-                <h2>Search Healthcare Professional Directory</h2>
-                <p className="card-description">Look up a registered practitioner by 14-digit Professional ID or 10-digit mobile number.</p>
+                <h2>Search Professional Registration</h2>
+                <p className="card-description">Look up a registered practitioner using their 10-digit mobile number or masked professional registration number.</p>
               </div>
             </div>
-            <form className="form-grid" onSubmit={handleLookupProfessional}>
+            <form className="form-grid" onSubmit={handleLookupProfessional} autoComplete="off">
               <label className="field">
-                <span className="field-label">Professional ID or Mobile Number</span>
+                <span className="field-label">Mobile or Registration Number</span>
                 <input
-                  placeholder="14-digit ID or 10-digit mobile"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Enter 10-digit mobile or 14-digit registration number"
                   value={lookupQuery}
                   onChange={(e) => setLookupQuery(e.target.value)}
                   required
@@ -318,7 +348,7 @@ export default function ProfessionalsView({ api }) {
               </label>
               <div className="button-row" style={{ alignSelf: 'end' }}>
                 <button type="submit" className="btn btn-primary" disabled={busy}>
-                  Search Registry
+                  Search Directory
                 </button>
               </div>
             </form>
@@ -328,7 +358,7 @@ export default function ProfessionalsView({ api }) {
             <div className="card-header">
               <div className="card-title-group">
                 <h2>Registered Clinic Practitioners</h2>
-                <p className="card-description">Clinicians onboarded through CHIP and linked to local paediatric clinics.</p>
+                <p className="card-description">Clinicians registered through this platform for paediatric care.</p>
               </div>
             </div>
 
@@ -349,27 +379,27 @@ export default function ProfessionalsView({ api }) {
                   <thead>
                     <tr>
                       <th>Full Name</th>
-                      <th>Professional ID</th>
-                      <th>Username Handle</th>
+                      <th>Category</th>
+                      <th>System of Medicine</th>
+                      <th>Council</th>
                       <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {professionals.map((p) => (
-                      <tr key={p.id}>
-                        <td>{p.full_name || '—'}</td>
-                        <td>
-                          <code>{p.hpr_id_number || 'Pending'}</code>
-                        </td>
-                        <td>{p.hpr_id || '—'}</td>
-                        <td>
-                          <StatusBadge
-                            tone={p.registration_status === 'submitted' || p.registration_status === 'verified' ? 'success' : 'info'}
-                            label={p.registration_status || 'Registered'}
-                          />
-                        </td>
-                      </tr>
-                    ))}
+                    {professionals.map((p) => {
+                      const badge = mapRegistrationBadge(p.registration_status);
+                      return (
+                        <tr key={p.id}>
+                          <td><strong>{p.full_name || '—'}</strong></td>
+                          <td>{CATEGORY_LABELS[p.category_code] || p.category_code || '—'}</td>
+                          <td>{p.system_of_medicine || '—'}</td>
+                          <td>{p.council_code || '—'}</td>
+                          <td>
+                            <StatusBadge tone={badge.tone} label={badge.label} />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -380,8 +410,8 @@ export default function ProfessionalsView({ api }) {
             <section className="card">
               <div className="card-header">
                 <div className="card-title-group">
-                  <h3>Local Facility Assignments ({profFacilityLinks.length})</h3>
-                  <p className="card-description">Clinic-to-clinician associations recorded inside CHIP.</p>
+                  <h3>Clinic Staff Roster Assignments ({profFacilityLinks.length})</h3>
+                  <p className="card-description">Facility placements recorded within this clinic workspace.</p>
                 </div>
               </div>
               <div className="table-wrap">
@@ -389,18 +419,20 @@ export default function ProfessionalsView({ api }) {
                   <thead>
                     <tr>
                       <th>Clinician</th>
-                      <th>Professional ID</th>
                       <th>Facility</th>
-                      <th>Role</th>
+                      <th>Clinic Role</th>
+                      <th>Assignment Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {profFacilityLinks.map((lnk) => (
                       <tr key={lnk.id}>
-                        <td>{lnk.professional_name || '—'}</td>
-                        <td><code>{lnk.hpr_id_number}</code></td>
-                        <td>{lnk.facility_name || lnk.facility_id}</td>
+                        <td><strong>{lnk.professional_name || '—'}</strong></td>
+                        <td>{lnk.facility_name || 'Assigned Facility'}</td>
                         <td>{lnk.role_at_facility}</td>
+                        <td>
+                          <StatusBadge tone="info" label="Local Clinic Assignment" />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -413,9 +445,9 @@ export default function ProfessionalsView({ api }) {
 
       {subTab === 'verify' ? (
         <div className="stack">
-          {authSessionId ? (
-            <AlertBanner tone="success" title="Clinician Session Verified">
-              Active clinician credentials verified{activeClinician?.handle ? ` for ${activeClinician.handle}` : ''}. You may now submit clinician registrations or clinic onboarding steps.
+          {authSessionId && clinicianVerified ? (
+            <AlertBanner tone="success" title="Clinician Session Active">
+              Practitioner authorisation is active. You may now submit clinician registrations or clinic facility details.
             </AlertBanner>
           ) : null}
 
@@ -424,14 +456,16 @@ export default function ProfessionalsView({ api }) {
               <div className="card-header">
                 <div className="card-title-group">
                   <h2>Existing Practitioner Sign-In</h2>
-                  <p className="card-description">Sign in with an existing national Professional Handle and password.</p>
+                  <p className="card-description">Sign in with an existing practitioner handle and password.</p>
                 </div>
               </div>
-              <form className="stack" onSubmit={handlePasswordLogin}>
+              <form className="stack" onSubmit={handlePasswordLogin} autoComplete="off">
                 <label className="field">
                   <span className="field-label">Professional Handle</span>
                   <input
-                    placeholder="doctor@hpr.abdm"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="Enter professional handle"
                     value={loginForm.hprId}
                     onChange={(e) => setLoginForm({ ...loginForm, hprId: e.target.value })}
                     required
@@ -441,6 +475,7 @@ export default function ProfessionalsView({ api }) {
                   <span className="field-label">Password</span>
                   <input
                     type="password"
+                    autoComplete="current-password"
                     value={loginForm.password}
                     onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                     required
@@ -458,7 +493,7 @@ export default function ProfessionalsView({ api }) {
               <div className="card-header">
                 <div className="card-title-group">
                   <h2>Aadhaar Identity Verification</h2>
-                  <p className="card-description">Verify clinician Aadhaar identity via redirect link to locate or create a Professional ID.</p>
+                  <p className="card-description">Verify clinician Aadhaar identity via redirect link to locate or create a professional registration.</p>
                 </div>
               </div>
               <div className="stack">
@@ -471,8 +506,8 @@ export default function ProfessionalsView({ api }) {
                 {aadhaarFlow ? (
                   <div className="stack-sm">
                     <div className="kv-item">
-                      <span className="kv-label">Redirect Verification URL</span>
-                      <a href={aadhaarFlow.redirectUrl} target="_blank" rel="noreferrer" className="kv-val" style={{ wordBreak: 'break-all' }}>
+                      <span className="kv-label">Verification Portal</span>
+                      <a href={aadhaarFlow.redirectUrl} target="_blank" rel="noreferrer" className="kv-val">
                         Open Aadhaar Verification Portal
                       </a>
                     </div>
@@ -496,7 +531,7 @@ export default function ProfessionalsView({ api }) {
                     <div className="kv-item">
                       <span className="kv-label">Account Status</span>
                       <span className="kv-val">
-                        {verifiedKyc.accountExists ? `Active ID: ${verifiedKyc.hprIdNumber}` : 'No Existing Professional ID'}
+                        {verifiedKyc.accountExists ? 'Existing Profile Verified' : 'No Existing Registration'}
                       </span>
                     </div>
                   </div>
@@ -510,10 +545,10 @@ export default function ProfessionalsView({ api }) {
               <div className="card-header">
                 <div className="card-title-group">
                   <h2>Create New Clinician Professional Account</h2>
-                  <p className="card-description">Complete profile details to issue a new Professional ID after Aadhaar verification.</p>
+                  <p className="card-description">Complete profile details to issue a new professional registration after Aadhaar verification.</p>
                 </div>
               </div>
-              <form className="form-grid" onSubmit={handleCreateHpid}>
+              <form className="form-grid" onSubmit={handleCreateHpid} autoComplete="off">
                 <label className="field">
                   <span className="field-label">First Name</span>
                   <input
@@ -541,6 +576,8 @@ export default function ProfessionalsView({ api }) {
                 <label className="field">
                   <span className="field-label">OTP (if requested)</span>
                   <input
+                    type="password"
+                    autoComplete="one-time-code"
                     value={hpidCreateForm.otp}
                     onChange={(e) => setHpidCreateForm({ ...hpidCreateForm, otp: e.target.value })}
                   />
@@ -557,7 +594,9 @@ export default function ProfessionalsView({ api }) {
                 <label className="field">
                   <span className="field-label">Preferred Professional Handle</span>
                   <input
-                    placeholder="clinician@hpr.abdm"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="Enter preferred handle"
                     value={hpidCreateForm.hprId}
                     onChange={(e) => setHpidCreateForm({ ...hpidCreateForm, hprId: e.target.value })}
                     required
@@ -567,6 +606,7 @@ export default function ProfessionalsView({ api }) {
                   <span className="field-label">Account Password</span>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     value={hpidCreateForm.password}
                     onChange={(e) => setHpidCreateForm({ ...hpidCreateForm, password: e.target.value })}
                     required
@@ -591,7 +631,7 @@ export default function ProfessionalsView({ api }) {
                 <h2>Register Healthcare Practitioner Credentials</h2>
                 <p className="card-description">Submit council registration and clinical discipline under an active clinician session.</p>
               </div>
-              <StatusBadge tone={authSessionId ? 'success' : 'warning'} label={authSessionId ? 'Session Active' : 'Verification Required'} />
+              <StatusBadge tone={authSessionId ? 'success' : 'warning'} label={authSessionId ? 'Active' : 'Needs attention'} />
             </div>
             <form className="form-grid" onSubmit={handleRegisterProfessional}>
               <label className="field">
@@ -651,96 +691,99 @@ export default function ProfessionalsView({ api }) {
               <div className="card-title-group">
                 <h2>Local Facility Assignment</h2>
                 <p className="card-description">
-                  Assign a clinician to a facility within CHIP&apos;s internal clinic roster. This manages local clinic staffing only and does not alter external national registries.
+                  Assign a registered clinician to a clinic location within your local roster.
                 </p>
               </div>
             </div>
-            <form className="form-grid" onSubmit={handleAssignToFacility}>
-              <label className="field">
-                <span className="field-label">14-Digit Professional ID</span>
-                <input
-                  placeholder="Enter 14-digit ID"
-                  value={assignForm.hprIdNumber}
-                  onChange={(e) => setAssignForm({ ...assignForm, hprIdNumber: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">Facility ID</span>
-                <input
-                  placeholder="IN..."
-                  list="chip-facilities-list"
-                  value={assignForm.facilityId}
-                  onChange={(e) => setAssignForm({ ...assignForm, facilityId: e.target.value })}
-                  required
-                />
-                <datalist id="chip-facilities-list">
-                  {facilities.filter((f) => f.facility_id).map((f) => (
-                    <option key={f.id} value={f.facility_id}>
-                      {f.facility_name}
-                    </option>
-                  ))}
-                </datalist>
-              </label>
-              <label className="field">
-                <span className="field-label">Clinic Role</span>
-                <input
-                  value={assignForm.roleAtFacility}
-                  onChange={(e) => setAssignForm({ ...assignForm, roleAtFacility: e.target.value })}
-                  required
-                />
-              </label>
-              <div className="button-row" style={{ gridColumn: '1 / -1' }}>
-                <button type="submit" className="btn btn-secondary" disabled={busy}>
-                  Assign to Local Clinic Roster
-                </button>
-              </div>
-            </form>
+            {professionals.filter((p) => p.hpr_id_number).length === 0 || facilities.filter((f) => f.facility_id).length === 0 ? (
+              <EmptyState
+                icon="professionals"
+                title="Complete clinician and facility registration first"
+                description="Once at least one practitioner and one submitted clinic facility exist in the directory, you can assign clinic rosters here."
+              />
+            ) : (
+              <form className="form-grid" onSubmit={handleAssignToFacility}>
+                <label className="field">
+                  <span className="field-label">Healthcare Professional</span>
+                  <select
+                    value={assignForm.hprIdNumber}
+                    onChange={(e) => setAssignForm({ ...assignForm, hprIdNumber: e.target.value })}
+                    required
+                  >
+                    <option value="">-- Select Clinician --</option>
+                    {professionals
+                      .filter((p) => p.hpr_id_number)
+                      .map((p) => (
+                        <option key={p.id} value={p.hpr_id_number}>
+                          {p.full_name} ({CATEGORY_LABELS[p.category_code] || p.category_code})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Healthcare Facility</span>
+                  <select
+                    value={assignForm.facilityId}
+                    onChange={(e) => setAssignForm({ ...assignForm, facilityId: e.target.value })}
+                    required
+                  >
+                    <option value="">-- Select Facility --</option>
+                    {facilities
+                      .filter((f) => f.facility_id)
+                      .map((f) => (
+                        <option key={f.id} value={f.facility_id}>
+                          {f.facility_name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Clinic Role</span>
+                  <input
+                    value={assignForm.roleAtFacility}
+                    onChange={(e) => setAssignForm({ ...assignForm, roleAtFacility: e.target.value })}
+                    required
+                  />
+                </label>
+                <div className="button-row" style={{ gridColumn: '1 / -1' }}>
+                  <button type="submit" className="btn btn-secondary" disabled={busy}>
+                    Assign to Clinic Roster
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         </div>
       ) : null}
 
       <Modal
         open={Boolean(lookupResult)}
-        onClose={() => {
-          setLookupResult(null);
-          setShowRawLookup(false);
-        }}
-        title="Clinician Registry Result"
-        subtitle="National registry lookup summary"
+        onClose={() => setLookupResult(null)}
+        title="Practitioner Profile"
+        subtitle="Verified professional registration summary"
       >
         {lookupResult ? (
-          <div className="stack">
-            <div className="kv-grid">
-              <div className="kv-item">
-                <span className="kv-label">Name</span>
-                <span className="kv-val">{lookupResult.name || lookupResult.fullName || '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Professional ID</span>
-                <span className="kv-val"><code>{lookupResult.hprIdNumber || lookupResult.hprId || '—'}</code></span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Registration Category</span>
-                <span className="kv-val">{lookupResult.category || lookupResult.categoryCode || '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Status</span>
-                <span className="kv-val">{lookupResult.status || 'Found'}</span>
-              </div>
+          <div className="kv-grid">
+            <div className="kv-item">
+              <span className="kv-label">Full Name</span>
+              <span className="kv-val">{lookupResult.name || lookupResult.fullName || '—'}</span>
             </div>
-            <div className="button-row">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setShowRawLookup((p) => !p)}
-              >
-                {showRawLookup ? 'Hide Technical Response' : 'Technical View'}
-              </button>
+            <div className="kv-item">
+              <span className="kv-label">Registration Category</span>
+              <span className="kv-val">
+                {CATEGORY_LABELS[lookupResult.categoryCode] || lookupResult.category || 'Practitioner'}
+              </span>
             </div>
-            {showRawLookup ? (
-              <pre className="json-preview">{JSON.stringify(lookupResult, null, 2)}</pre>
-            ) : null}
+            <div className="kv-item">
+              <span className="kv-label">System of Medicine</span>
+              <span className="kv-val">{lookupResult.systemOfMedicine || '—'}</span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Status</span>
+              <span className="kv-val">
+                <StatusBadge tone="success" label={lookupResult.status || 'Active'} />
+              </span>
+            </div>
           </div>
         ) : null}
       </Modal>

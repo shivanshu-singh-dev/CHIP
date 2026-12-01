@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Icon } from './ui/Icon.jsx';
 import { AlertBanner, PageHeader, StatusBadge } from './ui/Primitives.jsx';
 
-export default function SettingsView({
-  api,
-  foundationData,
-  operatorInfo,
-  onRefreshFoundation,
-  onLogout
-}) {
+const ROLE_LABELS = {
+  admin: 'Administrator',
+  clinician: 'Clinician',
+  staff: 'Clinic Staff',
+  operator: 'Clinic Staff'
+};
+
+export default function SettingsView({ api, operatorInfo, onLogout }) {
   const [subTab, setSubTab] = useState('account');
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -20,38 +21,20 @@ export default function SettingsView({
     role: 'staff'
   });
 
-  const [m2Dash, setM2Dash] = useState(null);
-  const [m3Dash, setM3Dash] = useState(null);
-  const [m4Dash, setM4Dash] = useState(null);
-  const [retentionResult, setRetentionResult] = useState(null);
-  const [bridgeForm, setBridgeForm] = useState({
-    facilityId: '',
-    facilityName: 'CHIP Clinic',
-    hipName: 'CHIPClinicHIP',
-    serviceType: 'HIP'
-  });
-
-  async function loadExchangeDiagnostics() {
-    setBusy(true);
+  const [clinicPrefs, setClinicPrefs] = useState(() => {
     try {
-      const [m2Res, m3Res, m4Res] = await Promise.all([
-        api.getM2Dashboard ? api.getM2Dashboard() : Promise.resolve(null),
-        api.getM3Dashboard ? api.getM3Dashboard() : Promise.resolve(null),
-        api.getM4Dashboard ? api.getM4Dashboard() : Promise.resolve(null)
-      ]);
-      if (m2Res?.ok) setM2Dash(m2Res.body || null);
-      if (m3Res?.ok) setM3Dash(m3Res.body || null);
-      if (m4Res?.ok) setM4Dash(m4Res.body || null);
-    } finally {
-      setBusy(false);
+      const saved = window.localStorage.getItem('chip_clinic_prefs');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // Ignore storage access restrictions
     }
-  }
-
-  useEffect(() => {
-    if (subTab === 'exchange' || subTab === 'diagnostics') {
-      loadExchangeDiagnostics();
-    }
-  }, [subTab]);
+    return {
+      organisationName: 'Child Health Clinic',
+      defaultSpecialty: 'Paediatrics & Immunisation',
+      appointmentReminderWindow: '24_hours',
+      dateDisplayFormat: 'YYYY-MM-DD'
+    };
+  });
 
   async function handleCreateOperator(e) {
     e.preventDefault();
@@ -65,62 +48,32 @@ export default function SettingsView({
     const res = await api.registerOperator(newUserForm);
     setBusy(false);
     if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Could not create team operator account.');
+      setErrorMessage(res?.body?.error || 'Could not create clinic team account.');
       return;
     }
-    setStatusMessage(`Created ${newUserForm.role} account for ${newUserForm.username}.`);
+    const roleLabel = ROLE_LABELS[newUserForm.role] || 'Clinic Staff';
+    setStatusMessage(`Created new ${roleLabel} account cleanly.`);
     setNewUserForm({ username: '', password: '', role: 'staff' });
   }
 
-  async function handleLinkBridge(e) {
+  function handleSavePreferences(e) {
     e.preventDefault();
-    setBusy(true);
     setErrorMessage('');
-    setStatusMessage('');
-    const res = await api.linkM4FacilityBridges({
-      facilityId: bridgeForm.facilityId.trim(),
-      facilityName: bridgeForm.facilityName.trim(),
-      services: [
-        {
-          hipName: bridgeForm.hipName.trim(),
-          type: bridgeForm.serviceType,
-          active: true
-        }
-      ]
-    });
-    setBusy(false);
-    if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Facility service linkage failed.');
-      return;
+    try {
+      window.localStorage.setItem('chip_clinic_prefs', JSON.stringify(clinicPrefs));
+    } catch {
+      // Ignore storage errors
     }
-    setStatusMessage(`Facility ${res.body.facilityId} linked to ${bridgeForm.serviceType} bridge service.`);
-    await loadExchangeDiagnostics();
+    setStatusMessage('Clinic preferences saved.');
   }
 
-  async function handleRunRetentionCleanup() {
-    setBusy(true);
-    setErrorMessage('');
-    setStatusMessage('');
-    const res = await api.runM3RetentionCleanup();
-    setBusy(false);
-    if (!res?.ok) {
-      setErrorMessage(res?.body?.error || 'Retention cleanup failed.');
-      return;
-    }
-    setRetentionResult(res.body);
-    setStatusMessage('Data retention cleanup completed.');
-  }
-
-  const healthOk = Boolean(foundationData?.health?.ok);
-  const dbConnected = Boolean(foundationData?.db?.ok && foundationData?.db?.body?.status === 'connected');
-  const capabilities = foundationData?.capabilities?.body || null;
-  const bridgeLinks = m4Dash?.bridgeLinks || [];
+  const roleLabel = ROLE_LABELS[operatorInfo?.operator?.role] || 'Clinic Staff';
 
   return (
     <div className="stack">
       <PageHeader
-        title="Settings & Administration"
-        description="Manage operator access, clinic exchange configuration, data retention policies, and administrative diagnostics."
+        title="Settings"
+        description="Manage your clinic account, workspace preferences, organisation profile, and staff access."
       />
 
       {statusMessage ? (
@@ -144,24 +97,17 @@ export default function SettingsView({
         </button>
         <button
           type="button"
+          className={`subtab ${subTab === 'organisation' ? 'active' : ''}`}
+          onClick={() => setSubTab('organisation')}
+        >
+          Organisation &amp; Preferences
+        </button>
+        <button
+          type="button"
           className={`subtab ${subTab === 'team' ? 'active' : ''}`}
           onClick={() => setSubTab('team')}
         >
-          Team &amp; Operators
-        </button>
-        <button
-          type="button"
-          className={`subtab ${subTab === 'exchange' ? 'active' : ''}`}
-          onClick={() => setSubTab('exchange')}
-        >
-          Exchange &amp; Retention
-        </button>
-        <button
-          type="button"
-          className={`subtab ${subTab === 'diagnostics' ? 'active' : ''}`}
-          onClick={() => setSubTab('diagnostics')}
-        >
-          Integration Diagnostics
+          Team Access
         </button>
       </div>
 
@@ -169,8 +115,8 @@ export default function SettingsView({
         <section className="card">
           <div className="card-header">
             <div className="card-title-group">
-              <h2>Signed-In Operator</h2>
-              <p className="card-description">All sensitive ABDM gateway tokens, Aadhaar payloads, and signing keys are isolated on the backend.</p>
+              <h2>Account Profile</h2>
+              <p className="card-description">Your current clinic workspace role and session status.</p>
             </div>
             {operatorInfo?.authenticated ? (
               <button type="button" className="btn btn-secondary" onClick={onLogout}>
@@ -182,33 +128,97 @@ export default function SettingsView({
 
           <div className="kv-grid">
             <div className="kv-item">
-              <span className="kv-label">Username</span>
-              <span className="kv-val">{operatorInfo?.operator?.username || 'Unauthenticated'}</span>
+              <span className="kv-label">Assigned Role</span>
+              <span className="kv-val">{roleLabel}</span>
             </div>
             <div className="kv-item">
-              <span className="kv-label">Role</span>
-              <span className="kv-val">{operatorInfo?.operator?.role || '—'}</span>
+              <span className="kv-label">Account Status</span>
+              <span className="kv-val">
+                <StatusBadge
+                  tone={operatorInfo?.authenticated ? 'success' : 'neutral'}
+                  label={operatorInfo?.authenticated ? 'Active' : 'Standard Access'}
+                />
+              </span>
             </div>
             <div className="kv-item">
-              <span className="kv-label">Session Policy</span>
-              <span className="kv-val">{operatorInfo?.authEnabled ? 'Authenticated Session (Cookie)' : 'Open Local Mode'}</span>
+              <span className="kv-label">Clinical Privacy</span>
+              <span className="kv-val">Patient-authorised access enforced</span>
             </div>
           </div>
         </section>
+      ) : null}
+
+      {subTab === 'organisation' ? (
+        <div className="stack">
+          <section className="card">
+            <div className="card-header">
+              <div className="card-title-group">
+                <h2>Organisation Information &amp; Preferences</h2>
+                <p className="card-description">Configure ordinary clinic display preferences and care practice details.</p>
+              </div>
+            </div>
+            <form className="form-grid" onSubmit={handleSavePreferences}>
+              <label className="field">
+                <span className="field-label">Clinic / Organisation Name</span>
+                <input
+                  value={clinicPrefs.organisationName}
+                  onChange={(e) => setClinicPrefs({ ...clinicPrefs, organisationName: e.target.value })}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Primary Care Focus</span>
+                <input
+                  value={clinicPrefs.defaultSpecialty}
+                  onChange={(e) => setClinicPrefs({ ...clinicPrefs, defaultSpecialty: e.target.value })}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Immunisation Follow-Up Notice</span>
+                <select
+                  value={clinicPrefs.appointmentReminderWindow}
+                  onChange={(e) => setClinicPrefs({ ...clinicPrefs, appointmentReminderWindow: e.target.value })}
+                >
+                  <option value="24_hours">24 hours prior</option>
+                  <option value="48_hours">48 hours prior</option>
+                  <option value="7_days">7 days prior</option>
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">Clinical Date Format</span>
+                <select
+                  value={clinicPrefs.dateDisplayFormat}
+                  onChange={(e) => setClinicPrefs({ ...clinicPrefs, dateDisplayFormat: e.target.value })}
+                >
+                  <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+                  <option value="DD-MM-YYYY">DD-MM-YYYY</option>
+                </select>
+              </label>
+              <div className="button-row" style={{ gridColumn: '1 / -1' }}>
+                <button type="submit" className="btn btn-primary">
+                  Save Preferences
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       ) : null}
 
       {subTab === 'team' ? (
         <section className="card">
           <div className="card-header">
             <div className="card-title-group">
-              <h2>Add Team Operator or Administrator</h2>
-              <p className="card-description">Provision an additional clinic staff or admin login for CHIP operations.</p>
+              <h2>Add Clinic Staff or Administrator</h2>
+              <p className="card-description">Create a workspace account for another clinician, staff member, or administrator.</p>
             </div>
           </div>
-          <form className="form-grid" onSubmit={handleCreateOperator}>
+          <form className="form-grid" onSubmit={handleCreateOperator} autoComplete="off">
             <label className="field">
-              <span className="field-label">Username</span>
+              <span className="field-label">New Username</span>
               <input
+                autoComplete="off"
+                placeholder="Enter username"
                 value={newUserForm.username}
                 onChange={(e) => setNewUserForm({ ...newUserForm, username: e.target.value })}
                 minLength={3}
@@ -222,6 +232,7 @@ export default function SettingsView({
                 onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })}
               >
                 <option value="staff">Clinic Staff</option>
+                <option value="clinician">Clinician</option>
                 <option value="admin">Administrator</option>
               </select>
             </label>
@@ -229,6 +240,7 @@ export default function SettingsView({
               <span className="field-label">Password</span>
               <input
                 type="password"
+                autoComplete="new-password"
                 value={newUserForm.password}
                 onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
                 minLength={8}
@@ -238,241 +250,11 @@ export default function SettingsView({
             </label>
             <div className="button-row" style={{ gridColumn: '1 / -1' }}>
               <button type="submit" className="btn btn-primary" disabled={busy}>
-                Create Operator Account
+                Create Account
               </button>
             </div>
           </form>
         </section>
-      ) : null}
-
-      {subTab === 'exchange' ? (
-        <div className="stack">
-          <section className="card">
-            <div className="card-header">
-              <div className="card-title-group">
-                <h2>Link Facility to ABDM Exchange Bridge</h2>
-                <p className="card-description">
-                  Bind an approved HFR Facility ID to your clinic&apos;s HIP (provider) or HIU (consumer) bridge service.
-                </p>
-              </div>
-            </div>
-
-            <form className="form-grid" onSubmit={handleLinkBridge}>
-              <label className="field">
-                <span className="field-label">Submitted Facility ID (IN...)</span>
-                <input
-                  placeholder="IN0610090166"
-                  value={bridgeForm.facilityId}
-                  onChange={(e) => setBridgeForm({ ...bridgeForm, facilityId: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">Facility Name</span>
-                <input
-                  value={bridgeForm.facilityName}
-                  onChange={(e) => setBridgeForm({ ...bridgeForm, facilityName: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">Bridge Service Name (max 15 chars)</span>
-                <input
-                  maxLength={15}
-                  value={bridgeForm.hipName}
-                  onChange={(e) => setBridgeForm({ ...bridgeForm, hipName: e.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field-label">Exchange Role</span>
-                <select
-                  value={bridgeForm.serviceType}
-                  onChange={(e) => setBridgeForm({ ...bridgeForm, serviceType: e.target.value })}
-                >
-                  <option value="HIP">HIP (Health Information Provider)</option>
-                  <option value="HIU">HIU (Health Information User)</option>
-                </select>
-              </label>
-              <div className="button-row" style={{ gridColumn: '1 / -1' }}>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  Link Facility to Bridge
-                </button>
-              </div>
-            </form>
-
-            {bridgeLinks.length > 0 ? (
-              <div className="table-wrap" style={{ marginTop: '1rem' }}>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Facility ID</th>
-                      <th>Bridge ID</th>
-                      <th>Service Name</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bridgeLinks.map((b) => (
-                      <tr key={b.id}>
-                        <td><code>{b.facility_id}</code></td>
-                        <td><code>{b.bridge_id}</code></td>
-                        <td>{b.hip_name}</td>
-                        <td>{b.service_type}</td>
-                        <td>
-                          <StatusBadge tone={b.active ? 'success' : 'neutral'} label={b.status || 'Active'} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-          </section>
-
-          <section className="card">
-            <div className="card-header">
-              <div className="card-title-group">
-                <h2>Consent Retention Hygiene</h2>
-                <p className="card-description">
-                  Remove externally received health records and ephemeral encryption keys whose consent data-erase timestamp has passed.
-                </p>
-              </div>
-              <button type="button" className="btn btn-secondary" onClick={handleRunRetentionCleanup} disabled={busy}>
-                Run Retention Cleanup
-              </button>
-            </div>
-            {retentionResult ? (
-              <div className="kv-grid">
-                <div className="kv-item">
-                  <span className="kv-label">Erased Records</span>
-                  <span className="kv-val">{retentionResult.erasedRecordsCount ?? 0}</span>
-                </div>
-                <div className="kv-item">
-                  <span className="kv-label">Cleared Ephemeral Keys</span>
-                  <span className="kv-val">{retentionResult.erasedKeysCount ?? 0}</span>
-                </div>
-                <div className="kv-item">
-                  <span className="kv-label">Expired Authorisations</span>
-                  <span className="kv-val">{retentionResult.expiredArtefactsCount ?? 0}</span>
-                </div>
-              </div>
-            ) : null}
-          </section>
-        </div>
-      ) : null}
-
-      {subTab === 'diagnostics' ? (
-        <div className="stack">
-          <section className="card">
-            <div className="card-header">
-              <div className="card-title-group">
-                <h2>Administrative Integration Diagnostics</h2>
-                <p className="card-description">
-                  Internal service health, database status, ABDM HIE-CM v3 environment readiness, and OpenAPI contract documentation.
-                </p>
-              </div>
-              <div className="button-row">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { onRefreshFoundation?.(); loadExchangeDiagnostics(); }}>
-                  <Icon name="refresh" size={14} />
-                  <span>Refresh Diagnostics</span>
-                </button>
-                <a href="/api-docs" target="_blank" rel="noreferrer" className="btn btn-primary btn-sm">
-                  OpenAPI Specification
-                </a>
-              </div>
-            </div>
-
-            <div className="kv-grid">
-              <div className="kv-item">
-                <span className="kv-label">Backend Service</span>
-                <span className="kv-val">
-                  <StatusBadge tone={healthOk ? 'success' : 'danger'} label={healthOk ? 'Healthy' : 'Offline'} />
-                </span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">PostgreSQL</span>
-                <span className="kv-val">
-                  <StatusBadge
-                    tone={dbConnected ? 'success' : 'danger'}
-                    label={dbConnected ? `Connected (${foundationData.db.body.database})` : 'Unavailable'}
-                  />
-                </span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Identity Strategy</span>
-                <span className="kv-val">{capabilities?.identityStrategy || '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Integrator Classification</span>
-                <span className="kv-val">{capabilities?.integratorClassification || '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Consent Wording Finalised</span>
-                <span className="kv-val">{capabilities ? (capabilities.consentWordingsFinalized ? 'Yes' : 'No') : '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Child ABHA Status</span>
-                <span className="kv-val">{capabilities ? (capabilities.childAbhaEnabled ? 'Enabled' : 'Disabled') : '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Sandbox Credentials</span>
-                <span className="kv-val">
-                  {capabilities ? (capabilities.sandboxCredentialsConfigured ? 'Configured on backend' : 'Not configured') : '—'}
-                </span>
-              </div>
-            </div>
-          </section>
-
-          <div className="grid-2">
-            <section className="card">
-              <div className="card-header">
-                <h3>HIP / HIU Configuration State</h3>
-              </div>
-              <div className="kv-grid">
-                <div className="kv-item">
-                  <span className="kv-label">HIP ID</span>
-                  <span className="kv-val">{m2Dash?.readiness?.hipId || 'Not configured'}</span>
-                </div>
-                <div className="kv-item">
-                  <span className="kv-label">HIU ID</span>
-                  <span className="kv-val">{m3Dash?.readiness?.hiuId || 'Not configured'}</span>
-                </div>
-                <div className="kv-item">
-                  <span className="kv-label">Bridge Callback URL</span>
-                  <span className="kv-val" style={{ wordBreak: 'break-all' }}>
-                    {m2Dash?.readiness?.bridgeCallbackUrl || 'Not configured'}
-                  </span>
-                </div>
-                <div className="kv-item">
-                  <span className="kv-label">HIU Data Push URL</span>
-                  <span className="kv-val" style={{ wordBreak: 'break-all' }}>
-                    {m3Dash?.readiness?.hiuDataPushUrl || 'Not configured'}
-                  </span>
-                </div>
-              </div>
-            </section>
-
-            <section className="card">
-              <div className="card-header">
-                <h3>HPR / HFR Environment State</h3>
-              </div>
-              <div className="kv-grid">
-                <div className="kv-item">
-                  <span className="kv-label">NHPR Base URL</span>
-                  <span className="kv-val" style={{ wordBreak: 'break-all' }}>
-                    {m4Dash?.readiness?.nhprBaseUrl || '—'}
-                  </span>
-                </div>
-                <div className="kv-item">
-                  <span className="kv-label">Bridge ID</span>
-                  <span className="kv-val">{m4Dash?.readiness?.bridgeId || 'Not configured'}</span>
-                </div>
-              </div>
-            </section>
-          </div>
-        </div>
       ) : null}
     </div>
   );

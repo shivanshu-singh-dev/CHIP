@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Icon } from './ui/Icon.jsx';
 import { AlertBanner, StatusBadge } from './ui/Primitives.jsx';
 
 export default function EnrolPanel({ api, onEnrolled }) {
@@ -11,8 +10,8 @@ export default function EnrolPanel({ api, onEnrolled }) {
   const [mobile, setMobile] = useState('');
   const [otp, setOtp] = useState('');
   const [enrolmentState, setEnrolmentState] = useState(null);
-  const [suggestions, setSuggestions] = useState([]);
   const [chosenAddress, setChosenAddress] = useState('');
+  const [preferredUpdated, setPreferredUpdated] = useState(false);
   const [txStatus, setTxStatus] = useState('idle');
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -65,6 +64,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
       operatorName: operatorName.trim() || null,
       beneficiaryName: beneficiaryName.trim() || null
     });
+    setAadhaarNumber('');
 
     if (!res.ok) {
       setTxStatus('failed');
@@ -106,6 +106,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
       otp: otp.trim(),
       mobile: mobile.trim() || null
     });
+    setOtp('');
 
     if (!res.ok) {
       setTxStatus('failed');
@@ -117,27 +118,13 @@ export default function EnrolPanel({ api, onEnrolled }) {
     setTxStatus('success');
     setStatusMessage(
       res.body?.isNew === false
-        ? `${res.body.message || 'Existing ABHA identity linked.'}`
-        : res.body?.message || 'Parent / Guardian ABHA identity registered.'
+        ? 'Existing guardian health identity linked.'
+        : 'Parent or guardian ABHA identity registered.'
     );
     onEnrolled?.({
       enrolmentId: res.body.enrolmentId,
       guardian: res.body.guardian
     });
-  }
-
-  async function handleLoadSuggestions() {
-    if (!enrolmentState?.enrolmentId) return;
-    setErrorMessage('');
-    setTxStatus('pending');
-    const res = await api.getAbhaAddressSuggestions(enrolmentState.enrolmentId);
-    if (!res.ok) {
-      setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Could not load suggested ABHA addresses.');
-      return;
-    }
-    setSuggestions(res.body?.abhaAddressList || []);
-    setTxStatus('success');
   }
 
   async function handleClaimAddress(e) {
@@ -149,21 +136,21 @@ export default function EnrolPanel({ api, onEnrolled }) {
       enrolmentId: enrolmentState.enrolmentId,
       abhaAddress: chosenAddress.trim()
     });
+    setChosenAddress('');
     if (!res.ok) {
       setTxStatus('failed');
       setErrorMessage(res.body?.error || 'Could not assign preferred ABHA address.');
       return;
     }
     setEnrolmentState(res.body);
+    setPreferredUpdated(true);
     setTxStatus('success');
-    setStatusMessage(`Preferred ABHA Address set to ${res.body.preferredAbhaAddress}`);
+    setStatusMessage('Preferred ABHA health address saved cleanly.');
     onEnrolled?.({
       enrolmentId: res.body.enrolmentId,
       guardian: {
         ...(enrolmentState.guardian || {}),
-        id: res.body.guardianId,
-        abhaNumber: res.body.healthIdNumber,
-        preferredAbhaAddress: res.body.preferredAbhaAddress
+        id: res.body.guardianId
       }
     });
   }
@@ -180,11 +167,11 @@ export default function EnrolPanel({ api, onEnrolled }) {
     txStatus === 'pending'
       ? 'Processing'
       : txStatus === 'failed'
-        ? 'Needs Attention'
+        ? 'Needs attention'
         : enrolmentState?.abhaNumber
-          ? 'Identity Registered'
+          ? 'Active'
           : enrolmentState
-            ? 'Verification Pending'
+            ? 'Awaiting approval'
             : 'Ready';
 
   return (
@@ -204,7 +191,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
         {statusMessage ? <AlertBanner tone="success">{statusMessage}</AlertBanner> : null}
 
         {!enrolmentState ? (
-          <form onSubmit={handleSendOtp} className="stack">
+          <form onSubmit={handleSendOtp} className="stack" autoComplete="off">
             <div className="checkbox-card" style={{ flexDirection: 'column', cursor: 'default' }}>
               <strong>Identity Registration Consent Terms</strong>
               <div className="consent-scroll">
@@ -227,13 +214,14 @@ export default function EnrolPanel({ api, onEnrolled }) {
                 </span>
                 <input
                   type="password"
+                  autoComplete="off"
                   inputMode="numeric"
                   maxLength={12}
                   value={aadhaarNumber}
                   onChange={(e) => setAadhaarNumber(e.target.value)}
                   placeholder="12-digit Aadhaar number"
                 />
-                <span className="field-hint">Encrypted before transmission and never saved in CHIP.</span>
+                <span className="field-hint">Encrypted before transmission and never stored or displayed.</span>
               </label>
 
               <label className="field">
@@ -275,13 +263,14 @@ export default function EnrolPanel({ api, onEnrolled }) {
             </div>
           </form>
         ) : !enrolmentState.abhaNumber ? (
-          <form onSubmit={handleVerifyOtp} className="stack">
+          <form onSubmit={handleVerifyOtp} className="stack" autoComplete="off">
             <label className="field">
               <span className="field-label">
                 6-Digit Verification Code (OTP) <span className="field-required">*</span>
               </span>
               <input
-                type="text"
+                type="password"
+                autoComplete="one-time-code"
                 inputMode="numeric"
                 maxLength={6}
                 value={otp}
@@ -313,49 +302,30 @@ export default function EnrolPanel({ api, onEnrolled }) {
           <div className="stack">
             <div className="kv-grid">
               <div className="kv-item">
-                <span className="kv-label">ABHA Number</span>
-                <span className="kv-val">{enrolmentState.abhaNumber}</span>
+                <span className="kv-label">Registration Status</span>
+                <span className="kv-val">
+                  <StatusBadge tone="success" label="Completed" />
+                </span>
               </div>
               <div className="kv-item">
-                <span className="kv-label">Preferred ABHA Address</span>
+                <span className="kv-label">Personal Health Address</span>
                 <span className="kv-val">
-                  {enrolmentState.preferredAbhaAddress || 'Not yet chosen'}
+                  {preferredUpdated || enrolmentState.preferredAbhaAddress ? 'Assigned' : 'Optional'}
                 </span>
               </div>
             </div>
 
-            <div className="button-row">
-              <button type="button" className="btn btn-secondary" onClick={handleLoadSuggestions}>
-                <Icon name="refresh" size={15} />
-                <span>Load Address Suggestions</span>
-              </button>
-            </div>
-
-            {suggestions.length > 0 ? (
-              <div className="chip-list">
-                {suggestions.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    className="chip-btn"
-                    onClick={() => setChosenAddress(s)}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            <form onSubmit={handleClaimAddress} className="button-row">
+            <form onSubmit={handleClaimAddress} className="button-row" autoComplete="off">
               <div className="field" style={{ flex: '1 1 260px' }}>
                 <input
-                  type="text"
+                  type="password"
+                  autoComplete="off"
                   value={chosenAddress}
                   onChange={(e) => setChosenAddress(e.target.value)}
-                  placeholder="Choose preferred ABHA address (e.g. name.1992@sbx)"
+                  placeholder="Optional: enter preferred ABHA address"
                 />
               </div>
-              <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending'}>
+              <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending' || !chosenAddress.trim()}>
                 Set Preferred Address
               </button>
             </form>

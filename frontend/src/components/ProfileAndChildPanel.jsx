@@ -2,6 +2,19 @@ import { useEffect, useState } from 'react';
 import { Icon } from './ui/Icon.jsx';
 import { AlertBanner, EmptyState, StatusBadge } from './ui/Primitives.jsx';
 
+const GENDER_LABELS = {
+  M: 'Male',
+  F: 'Female',
+  O: 'Other'
+};
+
+const RELATIONSHIP_LABELS = {
+  parent_guardian: 'Parent / Guardian',
+  mother: 'Mother',
+  father: 'Father',
+  legal_guardian: 'Legal Guardian'
+};
+
 export default function ProfileAndChildPanel({ api, activeSession, onChildLinked }) {
   const [guardian, setGuardian] = useState(activeSession?.guardian || null);
   const [children, setChildren] = useState([]);
@@ -78,8 +91,8 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
     setTxStatus('success');
     setStatusMessage(
       res.body.created
-        ? `Child record ${saved.chipPatientCode} registered and linked to guardian.`
-        : `Existing child record ${saved.chipPatientCode} linked to guardian.`
+        ? `Child patient "${saved.fullName}" registered and linked to guardian.`
+        : `Existing child patient "${saved.fullName}" linked to guardian.`
     );
     onChildLinked?.();
   }
@@ -90,11 +103,14 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
         <div className="card-title-group">
           <h2>Guardian Identity &amp; Linked Child Patients</h2>
           <p className="card-description">
-            Child patient charts stay separate from a parent or guardian’s personal ABHA identity.
+            Child patient charts stay separate from a parent or guardian&apos;s personal ABHA identity.
           </p>
         </div>
         {guardian ? (
-          <StatusBadge tone={guardian.kycVerified ? 'success' : 'warning'} label={guardian.kycVerified ? 'Identity Verified' : 'Verification Pending'} />
+          <StatusBadge
+            tone={guardian.kycVerified ? 'success' : 'warning'}
+            label={guardian.kycVerified ? 'Active' : 'Awaiting approval'}
+          />
         ) : null}
       </div>
 
@@ -112,20 +128,16 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
           <>
             <div className="kv-grid">
               <div className="kv-item">
-                <span className="kv-label">Guardian ABHA Number</span>
-                <span className="kv-val">{guardian.abhaNumber || '—'}</span>
-              </div>
-              <div className="kv-item">
-                <span className="kv-label">Guardian ABHA Address</span>
-                <span className="kv-val">{guardian.preferredAbhaAddress || 'Not assigned'}</span>
-              </div>
-              <div className="kv-item">
                 <span className="kv-label">Guardian Name</span>
                 <span className="kv-val">{guardian.fullName || 'Available after details refresh'}</span>
               </div>
               <div className="kv-item">
                 <span className="kv-label">Verification Status</span>
-                <span className="kv-val">{guardian.kycVerified ? 'Verified' : 'Pending'}</span>
+                <span className="kv-val">{guardian.kycVerified ? 'Verified' : 'Awaiting approval'}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Health Identity Link</span>
+                <span className="kv-val">Active Guardian Anchor</span>
               </div>
             </div>
 
@@ -201,15 +213,16 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
                   {children.map((c) => (
                     <div key={c.id} className="entity-row">
                       <div>
-                        <strong>{c.fullName}</strong>{' '}
-                        <code>{c.chipPatientCode}</code>
+                        <strong>{c.fullName}</strong>
                         <div className="muted">
-                          DOB: {String(c.dateOfBirth).slice(0, 10)} · Gender: {c.gender} · Relationship: {c.relationship}
+                          DOB: {String(c.dateOfBirth).slice(0, 10)} &middot;{' '}
+                          {GENDER_LABELS[c.gender] || c.gender} &middot;{' '}
+                          {RELATIONSHIP_LABELS[c.relationship] || c.relationship || 'Parent / Guardian'}
                         </div>
                       </div>
                       <StatusBadge
-                        tone={c.childAbhaNumber ? 'success' : 'neutral'}
-                        label={c.childAbhaNumber ? `Child ABHA: ${c.childAbhaNumber}` : 'Child ABHA Unassigned (Guardian Anchor)'}
+                        tone="success"
+                        label={c.childAbhaNumber ? 'Child Identity Active' : 'Guardian Identity Linked'}
                       />
                     </div>
                   ))}
