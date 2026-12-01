@@ -1,135 +1,79 @@
-# CHIP — System Architecture
+# CHIP — Complete System Architecture (`docs/CHIP_ARCHITECTURE.md`)
 
-This document describes the implemented **CHIP (Child Health Infrastructure Platform)** architecture across the React UI, Express 5 backend, native Windows PostgreSQL 17 database (`26` tables across migrations `001`–`008`), internal NRCeS FHIR R4 `v6.5.0` layer, and ABDM HIE-CM v3 / NHPR integration modules. External ABDM endpoints marked `[External / Pending Sandbox]` are implemented and verified locally against mocks, awaiting WombTo18 sandbox credentials and public HTTPS reverse-proxy hosting.
+**CHIP (Child Health Infrastructure Platform)** separates a healthcare-only React frontend from an Express 5 backend, native PostgreSQL 17 persistence (`26` tables across migrations `001`–`008`), an internal NRCeS FHIR R4 `v6.5.0` layer, and modular ABDM HIE-CM v3 / NHPR integration services.
 
----
-
-## 1. High-Level Architecture
-
-```mermaid
-flowchart LR
-  UI["React 19 Clinical UI (Vite)\nOverview | Patients | Records | Consent |\nProfessionals | Facilities | Settings"] -->|"/api/* (HttpOnly Cookie Session)"| API["Express 5 Backend\nhelmet, CORS, Rate Limiter, Operator RBAC & Anti-IDOR"]
-  API --> DB[("PostgreSQL 17\n26 Tables (001-008)")]
-  API --> FHIR["Internal FHIR R4 v6.5.0 Layer\nbundleBuilders & 5-Level bundleValidator"]
-  API --> ABDM_LAYER["Shared ABDM Layer\ngatewaySession, certificateService, rsaCrypto,\nhttpClient, outboundOutbox, callbackAuth, keyVault"]
-
-  ABDM_LAYER -->|"client_credentials / v3 JSON\n[External / Pending Sandbox]"| GW["ABDM Gateway\ndev.abdm.gov.in"]
-  ABDM_LAYER -->|"ABHA v3 Enrol/Login/Profile\n[External / Pending Sandbox]"| ABHA["ABDM ABHA v3\nabhasbx.abdm.gov.in"]
-  ABDM_LAYER -->|"NHPR v4/int HPR/HFR/Bridge\n[External / Pending Sandbox]"| NHPR["NHPR Sandbox\napihspsbx.abdm.gov.in"]
-
-  RP["TLS Reverse Proxy\n(Nginx / Caddy — Required in External Mode)"] -->|"Internal HTTP + X-Forwarded-Proto"| CB["Gateway Callback Routers\n/api/v3/hip/*, /api/v3/link/*, /api/v3/consent/*,\n/api/v3/hiu/* (Isolated Bearer/JWT + Facility + requestId)"]
-  RP -->|"Separate /api/m3/data-push Route"| DP["M3 Data Push Receiver\nPOST /api/m3/data-push"]
-  GW -->|"Async Callbacks"| RP
-  EXT_HIP["External HIP\n[External Partner]"] -->|"Curve25519 Encrypted FHIR Push"| RP
-  CB --> API
-  DP --> API
-  API -->|"Curve25519 ECDH + AES-256-GCM Push"| EXT_HIU["External HIU dataPushUrl\n[External Partner]"]
-  GW <-->|"Patient Consent Approval\n[External]"| PHR["Citizen PHR App"]
-```
+> **Verification Boundary:** Internal backend logic, cryptography, FHIR DocumentBundle validation, operator RBAC, and PostgreSQL persistence are **locally tested**. All external ABDM Gateway, ABHA v3, NHPR `/v4/int`, and external HIP/HIU interactions are **mocked locally** and have **not** been executed against the live ABDM sandbox.
 
 ---
 
-## 2. Boundary Separation & Unverified External Configuration
-
-| Boundary | Status | Notes |
-| :--- | :--- | :--- |
-| **React Clinical UI (`frontend/src/`)** | Local / Clean Healthcare UX | Exposes only clinical operations (`Overview`, `Patients & Identity`, `Health Records`, `Consent & Access`, `Healthcare Professionals`, `Healthcare Facilities`, `Settings`). Never renders database IDs, ABHA/HPID/HFR/transaction/login IDs, passwords, tokens, raw FHIR JSON, or developer diagnostics. |
-| **Internal OpenAPI Docs (`/api-docs`)** | Backend Developer Only | Served by Express (`backend/src/docs/openapi.js`) and detached from healthcare UI navigation. |
-| **Operator Session & Anti-IDOR (`operatorAuth.js`)** | Verified Locally | `scrypt` password hashing, `HttpOnly` HMAC-signed cookies, `admin \| clinician \| staff \| operator` roles, and `created_by_operator_id` row scoping across non-admin requests. |
-| **External ABDM / NHPR Gateways** | Pending Sandbox Onboarding | Gateway credentials (`ABDM_CLIENT_ID`/`SECRET`), integrator classification (`private` vs `government`), facility/HIU/bridge IDs, public HTTPS reverse proxy (`ABDM_BRIDGE_CALLBACK_URL`, `ABDM_HIU_DATA_PUSH_URL`), and optional onboarding callback JWT keys (`ABDM_CALLBACK_JWT_*`) remain unconfigured locally. |
-
----
-
-## 3. Core Sequence Diagrams
-
-### 3.1 Guardian Identity Verification & Child Charting (`M1`)
+## 1. End-to-End Architecture & Trust Boundaries
 
 ```mermaid
-sequenceDiagram
-  actor Staff as Clinic Operator
-  participant UI as Patients UI (Masked Input)
-  participant BE as CHIP Backend (M1)
-  participant ABDM as ABDM ABHA v3 [Mocked Locally]
-  participant DB as PostgreSQL
-
-  Staff->>UI: Enter 12-digit Aadhaar (masked) & consent
-  UI->>BE: POST /api/m1/auth/aadhaar/otp
-  BE->>ABDM: GET /public/certificate + POST /login/request/otp (RSA-OAEP SHA-1)
-  ABDM-->>BE: 200 { txnId }
-  BE-->>UI: 200 { authSessionId, maskedMessage }
-  Staff->>UI: Enter 6-digit OTP (masked)
-  UI->>BE: POST /api/m1/auth/aadhaar/verify
-  BE->>ABDM: POST /login/verify (encrypted OTP)
-  ABDM-->>BE: 200 { token (X-token) / T-token }
-  BE->>DB: Upsert guardians (zero Aadhaar/OTP stored)
-  BE-->>UI: Verified status (tokens & IDs withheld from UI)
-  Staff->>UI: Add child demographics + guardian relationship
-  UI->>BE: POST /api/m1/guardians/:guardianId/children
-  BE->>DB: Insert children (child_abha_number=NULL) + guardian_child_links
-```
-
-### 3.2 Clinical Record Creation & HIP Data Transfer (`M2`)
-
-```mermaid
-sequenceDiagram
-  participant GW as ABDM Gateway [Mocked Locally]
-  participant BE as CHIP Backend (M2 HIP + Outbox)
-  participant DB as PostgreSQL
-  participant HIU as External HIU dataPushUrl
-
-  GW->>BE: POST /api/v3/consent/request/hip/notify (GRANTED)
-  BE->>DB: Upsert hip_consents & record abdm_callback_deliveries
-  BE->>GW: Outbox POST /api/hiecm/consent/v3/request/hip/on-notify
-  GW->>BE: POST /api/v3/hip/health-information/request (dataPushUrl, keyMaterial)
-  BE->>BE: Validate dataPushUrl (SSRF), GRANTED, data_erase_at, dateRange, hi_types
-  BE->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/on-request
-  BE->>DB: Fetch NRCeS FHIR v6.5.0 DocumentBundles
-  loop Per record page
-    BE->>BE: Curve25519 ECDH + HKDF-SHA256 + AES-256-GCM encryption
-    BE->>HIU: POST dataPushUrl (pageNumber, pageCount, timeout AbortSignal)
+flowchart TB
+  subgraph LocalBrowser ["Client Browser (Local UI Boundary)"]
+    UI["React 19.3.1 Clinical UI (Vite 8.4.0 :5173)\nOverview | Patients & Identity | Health Records |\nConsent & Access | Professionals | Facilities | Settings\nZero IDs, Zero ABHA Numbers, Zero Passwords"]
   end
-  BE->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/notify (TRANSFERRED/FAILED)
+
+  subgraph ChipHost ["CHIP Application Host (:4000 Express 5)"]
+    OP_AUTH["Operator Auth & RBAC\nscrypt + HttpOnly Signed Cookie\nadmin | clinician | staff | operator\nAnti-IDOR created_by_operator_id"]
+    M1["M1 Identity Services\nparentAccountService, enrolmentService,\nauthService, profileService (Transient Aadhaar)"]
+    M2["M2 HIP Service\nrecordService, hipService,\nfideliusCrypto (Curve25519)"]
+    M3["M3 HIU Service\nhiuService, keyVault (AES-256-GCM),\n8-Stage Push Receiver, retentionCleanup"]
+    M4["M4 Registry Services\nhprService, hfrService,\nnhprCrypto (PKCS#1)"]
+    FHIR["FHIR R4 v6.5.0 Layer\nbundleBuilders (Patient + RelatedPerson)\n5-Level Offline bundleValidator"]
+    ABDM_CORE["Shared ABDM Layer\ngatewaySession, certificateService, rsaCrypto,\nhttpClient, transactionStore, outboundOutbox, callbackAuth"]
+    CB_ROUTER["Callback Middleware (/api/v3/*)\nBearer / Optional JWT + X-HIP/HIU-ID + requestId"]
+    DP_ROUTE["Dedicated Data-Push Route\nPOST /api/m3/data-push"]
+    PG[("Native PostgreSQL 17\n26 Tables (Migrations 001–008)")]
+  end
+
+  subgraph ExternalPeers ["External ABDM & Health Ecosystem [Mocked Locally / Not Sandbox-Tested]"]
+    ABHA["ABDM ABHA v3\nabhasbx.abdm.gov.in"]
+    GW["ABDM HIE-CM v3 Gateway\ndev.abdm.gov.in"]
+    NHPR["NHPR v4/int (HPR / HFR / Bridge)\napihspsbx.abdm.gov.in"]
+    EXT_PEER["External HIP / HIU / PHR App"]
+  end
+
+  UI -->|"HttpOnly Cookie + JSON /api/*"| OP_AUTH
+  OP_AUTH --> M1
+  OP_AUTH --> M2
+  OP_AUTH --> M3
+  OP_AUTH --> M4
+  M1 --> PG
+  M2 --> FHIR
+  M2 --> PG
+  M3 --> FHIR
+  M3 --> PG
+  M4 --> PG
+  M1 --> ABDM_CORE
+  M2 --> ABDM_CORE
+  M3 --> ABDM_CORE
+  M4 --> ABDM_CORE
+  ABDM_CORE --> PG
+
+  ABDM_CORE -.->|"RSA-OAEP SHA-1 [Mocked]"| ABHA
+  ABDM_CORE -.->|"Gateway Bearer + Outbox [Mocked]"| GW
+  ABDM_CORE -.->|"PKCS#1 Mobile + HPR Token [Mocked]"| NHPR
+  M2 -.->|"Curve25519 Encrypted Push [Mocked]"| EXT_PEER
+
+  GW -.->|"Public HTTPS Proxy -> /api/v3/*"| CB_ROUTER
+  EXT_PEER -.->|"Public HTTPS Proxy -> /api/m3/data-push"| DP_ROUTE
+  CB_ROUTER --> M2
+  CB_ROUTER --> M3
+  DP_ROUTE --> M3
 ```
 
-### 3.3 Consent Request, Encrypted Receipt & Retention Cleanup (`M3`)
+---
 
-```mermaid
-sequenceDiagram
-  participant BE as CHIP Backend (M3 HIU + Outbox)
-  participant GW as ABDM Gateway [Mocked Locally]
-  participant PHR as Citizen PHR App [External]
-  participant HIP as External HIP
-  participant DB as PostgreSQL
+## 2. Core Architectural Subsystems
 
-  BE->>GW: POST /api/hiecm/consent/v3/request/init (consentExpiry, dataEraseAt)
-  GW-->>BE: 202 Accepted
-  GW->>BE: Callback /api/v3/hiu/consent/request/on-init (consentRequestId)
-  PHR-->>GW: Guardian grants consent
-  GW->>BE: Callback /api/v3/hiu/consent/request/notify (GRANTED + consentArtefacts)
-  BE->>GW: Outbox POST /api/hiecm/consent/v3/request/hiu/on-notify
-  BE->>DB: Generate Curve25519 keypair + encrypt private key via keyVault (AES-256-GCM)
-  BE->>GW: POST /api/hiecm/data-flow/v3/health-information/request (dataPushUrl)
-  HIP->>BE: POST /api/m3/data-push (encrypted entries)
-  BE->>BE: 8-Stage Processing (Decrypt -> MD5 -> Parse -> FHIR Validate -> Consent Scope -> Persist)
-  BE->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/notify (RECEIVED/FAILED)
-  Note over BE,DB: Scheduled/CLI npm run retention:cleanup erases PHI & keys past data_erase_at -> retention_cleanup_runs
-```
-
-### 3.4 Clinician Verification, Facility Onboarding & Local vs External Assignment (`M4`)
-
-```mermaid
-sequenceDiagram
-  participant BE as CHIP Backend (M4)
-  participant NHPR as NHPR v4/int [Mocked Locally]
-  participant DB as PostgreSQL
-
-  BE->>NHPR: POST /aadhaar/generateLink or /api/v1/auth/authPassword
-  NHPR-->>BE: hprToken (retained server-side in hpr_auth_sessions)
-  BE->>NHPR: POST /apis/v1/doctors/register-professional-new
-  BE->>DB: Upsert hpr_professionals (confirmed NHPR submission)
-  BE->>NHPR: 4-step Facility Flow (/basic -> /additional -> /detailed -> /submit)
-  BE->>DB: Upsert hfr_facilities (draft -> additional_saved -> detailed_saved -> submitted)
-  BE->>DB: Insert professional_facility_links (local CHIP roster assignment only)
-  BE->>NHPR: Admin-only POST /v1/bridges/MutipleHRPAddUpdateServices
-  BE->>DB: Upsert facility_bridge_links
-```
+| Subsystem | Source Location | Implemented Responsibilities |
+| :--- | :--- | :--- |
+| **React Clinical UI** | [`frontend/src/`](../frontend/src/) | Renders clinical navigation without exposing DB UUIDs, ABHA numbers/addresses, Aadhaar, OTPs, passwords, tokens, or Swagger links. |
+| **OpenAPI Docs** | [`backend/src/docs/openapi.js`](../backend/src/docs/openapi.js) | Serves Swagger UI at `/api-docs` (`/api-docs.json`) for backend integration reference only. |
+| **Operator Auth & Security** | [`operatorAuth.js`](../backend/src/services/auth/operatorAuth.js), [`validation.js`](../backend/src/utils/validation.js), [`logger.js`](../backend/src/utils/logger.js) | Protects `/api/m1/*`–`/api/m4/*` (except public health checks, `/api/v3/*`, and `/api/m3/data-push`), enforces role checks (`admin` for retention cleanup & bridge links), validates UUID params and SSRF-safe URLs, and redacts secrets/PII from logs. |
+| **M1 Identity Separation** | [`backend/src/services/m1/`](../backend/src/services/m1/) | Separates Parent CHIP Account (`guardians` mobile-verified), Parent's own ABHA (`abha_linked`), and Child Patient (`children`) + `guardian_child_links`. Rejects child registration without a parent/guardian (`CHIP-GUARDIAN-REQUIRED`), returns `503 CHIP-SMS-DELIVERY-NOT-CONFIGURED` when no SMS provider is configured, and gates Child ABHA creation (`403`). |
+| **Shared ABDM Transport & Outbox** | [`backend/src/services/abdm/`](../backend/src/services/abdm/) | Manages short-lived `client_credentials` tokens, X.509 RSA encryption, `REQUEST-ID` + UTC `TIMESTAMP` headers, bounded retries, `abdm_transactions`, `callbackAuth.js`, and durable `outboundOutbox.js` (`ack_failed` 502 on mandatory ack failure). |
+| **M2 HIP & FHIR Layer** | [`backend/src/services/fhir/`](../backend/src/services/fhir/), [`m2/`](../backend/src/services/m2/) | Builds NRCeS `v6.5.0` `DocumentBundle` JSON (`Patient` = child, `RelatedPerson` = guardian when present), validates across 5 offline levels (`fullIgConformance: false`), handles HIP linking/discovery/consent, and encrypts paged transfers via `Curve25519`. |
+| **M3 HIU & Retention** | [`backend/src/services/m3/`](../backend/src/services/m3/), [`keyVault.js`](../backend/src/utils/keyVault.js), [`retentionCleanup.js`](../backend/src/db/retentionCleanup.js) | Manages consent requests (`consent_expiry` vs `data_erase_at`), AES-256-GCM encrypted ephemeral X25519 private keys, 8-stage `/api/m3/data-push` validation/decryption, and idempotent erasure past `data_erase_at`. |
+| **M4 HPR & HFR** | [`backend/src/services/m4/`](../backend/src/services/m4/) | Handles Aadhaar redirect, PKCS#1 mobile encryption, HPR onboarding/masters, HFR search/deduplication, 4-step facility onboarding, **local-only** CHIP professional-facility linking, and admin-only bridge service updates. |

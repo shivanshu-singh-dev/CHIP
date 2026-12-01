@@ -133,6 +133,21 @@ test('Edit 1: Parent CHIP registration, mobile OTP login, recovery, and missing 
   const recReq = await svc.requestRecoveryOtp({ mobile: '9876543210' });
   const recVer = await svc.verifyRecoveryOtp({ challengeId: recReq.challengeId, otp: '482910' });
   assert.ok(recVer.accountSessionId);
+
+  // Without an SMS provider (otpDeliveryFn omitted), OTP requests must return 503 unavailable instead of false sent state
+  const unconfiguredSvc = createParentAccountService({ guardianRepo: mockRepo });
+  await assert.rejects(
+    () => unconfiguredSvc.requestRegistrationOtp({ fullName: 'Meera Rao', mobile: '9876543210' }),
+    (err) => err.abdmCode === 'CHIP-SMS-DELIVERY-NOT-CONFIGURED' && err.httpStatus === 503
+  );
+  await assert.rejects(
+    () => unconfiguredSvc.requestLoginOtp({ mobile: '9876543210' }),
+    (err) => err.abdmCode === 'CHIP-SMS-DELIVERY-NOT-CONFIGURED' && err.httpStatus === 503
+  );
+  await assert.rejects(
+    () => unconfiguredSvc.requestRecoveryOtp({ mobile: '9876543210' }),
+    (err) => err.abdmCode === 'CHIP-SMS-DELIVERY-NOT-CONFIGURED' && err.httpStatus === 503
+  );
 });
 
 test('Edit 1: Aadhaar privacy — transient only, cleared from memory, never in DB, logs, or responses', async () => {

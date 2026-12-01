@@ -61,7 +61,6 @@ export function createHipService({
       hipConfigured,
       bridgeCallbackUrl: config.abdm.bridgeCallbackUrl || null,
       callbackConfigured,
-      allowUnverifiedGuardianLinking: Boolean(config.abdm.allowUnverifiedGuardianLinking),
       blockers,
       warnings
     };
@@ -103,7 +102,7 @@ export function createHipService({
       child.guardian_abha_address.toLowerCase() === abhaAddress.toLowerCase()
     ) {
       const err = new Error(
-        'Guardian ABHA Address cannot be silently used as the child ABHA Address. Create/link the child ABHA first or enable ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING explicitly.'
+        'Guardian ABHA Address cannot be used as the child ABHA Address. Link records under a verified Child ABHA or CHIP local child identity instead.'
       );
       err.status = 400;
       err.code = 'GUARDIAN_CHILD_ABHA_MISMATCH';

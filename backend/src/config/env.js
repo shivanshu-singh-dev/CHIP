@@ -127,8 +127,6 @@ export function buildConfig(env = process.env) {
       hipConfigured:
         Boolean((env.ABDM_HIP_ID || '').trim()) &&
         !PLACEHOLDER_SECRETS.has((env.ABDM_HIP_ID || '').trim()),
-      allowUnverifiedGuardianLinking:
-        String(env.ABDM_ALLOW_UNVERIFIED_GUARDIAN_LINKING || 'false').toLowerCase() === 'true',
       hiuId: (env.ABDM_HIU_ID || '').trim(),
       hiuName: (env.ABDM_HIU_NAME || 'CHIP Child Health HIU').trim(),
       hiuDataPushUrl: (env.ABDM_HIU_DATA_PUSH_URL || `http://localhost:${port}/api/m3/data-push`).trim(),

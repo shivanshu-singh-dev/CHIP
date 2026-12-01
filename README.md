@@ -1,196 +1,216 @@
 # CHIP — Child Health Infrastructure Platform
 
-CHIP (Child Health Infrastructure Platform) is a child healthcare operations prototype built to integrate with India's **Ayushman Bharat Digital Mission (ABDM)** HIE-CM v3 and NHPR sandbox ecosystems across Identity (M1), Health Information Provider (M2), Health Information User (M3), and Healthcare Professionals & Facilities Registries (M4).
+**CHIP** (Child Health Infrastructure Platform) is a pediatric clinical operations prototype designed for **Ayushman Bharat Digital Mission (ABDM)** HIE-CM v3 and NHPR integration across Identity (M1), Health Information Provider (M2), Health Information User (M3), and Healthcare Professionals & Facilities Registries (M4).
 
-> **Prototype Status:** CHIP is an **ABDM sandbox prototype**, not a production-certified integration. All ABDM and NHPR external HTTP operations are verified locally using mocked HTTP handlers and a local PostgreSQL 17 database. No live ABDM sandbox transactions have been executed yet.
+> **Assessment & Verification Status:** CHIP is an **ABDM sandbox prototype**, not a production-certified system. **No live ABDM or NHPR sandbox transactions have been executed**, and no live sandbox evidence is supplied. All external ABDM/NHPR API interactions are tested locally against mocked HTTP handlers, while persistence, schema constraints, cryptography, FHIR DocumentBundle preparation, and React clinical workflows are tested locally against PostgreSQL 17.
 
 ---
 
 ## A. Project Overview
 
-CHIP addresses pediatric clinical charting and digital health record exchange where a **parent or guardian** manages the family account while the **child remains the primary patient**:
+CHIP addresses pediatric electronic health record workflows where a **parent or guardian** manages the family relationship while the **child remains the primary patient**:
 
-- **Intended users:** Paediatric clinic staff, clinicians, administrators, and parents/guardians managing dependent children's records.
-- **Core healthcare workflows:** Parent account onboarding and optional ABHA linkage, independent child patient charting, clinical record creation and FHIR Document Bundle preparation (M2 HIP), consent-driven external health record requests and receipt (M3 HIU), and healthcare professional/facility onboarding (M4 HPR/HFR).
-- **Identity separation rule:** One parent-managed CHIP account can manage multiple dependent children, and a child can have multiple authorised guardians. The parent's ABHA belongs strictly to the parent, and the child's ABHA (only when legitimately created or verified) belongs strictly to the child.
+- **Intended users:** Clinic administrators, clinicians, healthcare staff, and parents/guardians of dependent children (via clinic-assisted onboarding).
+- **Identity separation:** Every child has an independent patient record (`children`). One parent/guardian record (`guardians`) can manage multiple children, and each child can link multiple authorised guardians (`guardian_child_links`). A parent's own ABHA belongs strictly to the parent and is never copied to a child (`GUARDIAN_CHILD_ABHA_MISMATCH`).
+- **Security boundary notice:** The React UI is currently gated by clinic operator login ([`AuthGate.jsx`](./frontend/src/components/AuthGate.jsx)), and all `/api/m1/*`–`/api/m4/*` routes (except public health checks, `/api/v3/*` callbacks, and `/api/m3/data-push`) sit behind operator authentication. A separate public parent self-service login portal is not implemented in this prototype.
 
 ---
 
 ## B. Application Capabilities
 
-- **Parent/Guardian CHIP Account & ABHA (M1):**
-  - Parent registration and sign-in via mandatory mobile number and ephemeral mobile OTP (no Aadhaar required for routine login), plus mobile-OTP account recovery.
-  - Separate optional Parent ABHA linkage via existing ABHA login (Mobile/Aadhaar OTP) or adult Aadhaar OTP enrolment (`abha-enrollment` `v1.4` consent).
-  - **Aadhaar non-retention:** Parent Aadhaar is RSA-encrypted in memory for the ABDM request, cleared immediately after verification, and never stored in PostgreSQL, logs, transaction history, or browser storage.
-- **Child Patient Profiles & Child ABHA Eligibility (M1):**
-  - Independent child patient registration (`POST /api/m1/children`) with or without a parent ABHA.
-  - Strict `GUARDIAN_CHILD_ABHA_MISMATCH` enforcement preventing guardian ABHAs from populating child fields.
-  - Child ABHA creation (`authMethods: ["child"]`) and parent-child ABHA listing (`GET /abha/api/v3/enrollment/profile/children`) are gated behind `403 CHIP-CHILD-ABHA-UNAVAILABLE` unless NHA `government` integrator + `BENEFIT_NAME` eligibility is confirmed.
-- **Clinical Records & HIP Sharing (M2):**
-  - Child clinical charting for `ImmunizationRecord`, `WellnessRecord`, and `OPConsultRecord` wrapped in NRCeS `v6.5.0` FHIR R4 `DocumentBundle` payloads (identifying the child as `Patient` and guardian as `RelatedPerson` when present).
-  - HIP link-token generation, HIP-initiated linking, context-update notification, ABDM SMS deep-link notification (`sms/notify2`), user-initiated discovery/linking (with `scrypt`-hashed single-use OTP), consent notification handling, and `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM encrypted health-info delivery with outbox retry.
-- **Consent & HIU Data Receipt (M3):**
-  - Consent request initiation (`consent_expiry` vs `data_erase_at`), HIU callbacks (`/api/v3/hiu/*`), consent artefact validation (`GRANTED`, `REVOKED`, `EXPIRED`, date range), AES-256-GCM encrypted ephemeral X25519 keys at rest, separate `/api/m3/data-push` 8-stage decryption/FHIR-validation/persistence, and idempotent retention cleanup (`npm run retention:cleanup`).
-- **HPR & HFR Registries (M4):**
-  - Practitioner Aadhaar redirect link & password authentication, NHPR master-data lookup (`categories`, `states`, `medicalCouncils`, `nurseCouncils`, `systemsOfMedicine`), facility deduplication, 4-step facility onboarding, local CHIP professional-to-facility assignment, and admin-guarded facility-to-bridge linkage.
+- **Parent CHIP Account & ABHA Separation (M1):**
+  - Parent CHIP account registration, mobile OTP login, and account recovery (mandatory mobile number, zero Aadhaar required). *Operational note:* returns `503 CHIP-SMS-DELIVERY-NOT-CONFIGURED` when no SMS delivery provider is configured (`otpDeliveryFn` unset).
+  - Separate Parent ABHA workflows: link an existing verified ABHA (Mobile/Aadhaar OTP) or enrol a new adult ABHA via Aadhaar OTP (`abha-enrollment` `v1.4` consent). Aadhaar is transient only, RSA-encrypted in memory, cleared after verification, and never stored in PostgreSQL, logs, or browser storage.
+  - Child patient registration (`POST /api/m1/children` / `/api/m1/guardians/:guardianId/children`) under a selected/signed-in parent account without requiring any ABHA.
+  - Child ABHA creation (`authMethods: ["child"]`) and parent child-list sync (`GET /abha/api/v3/enrollment/profile/children`) are gated behind `403 CHIP-CHILD-ABHA-UNAVAILABLE` unless `ABDM_INTEGRATOR_TYPE=government` and NHA-approved `ABDM_BENEFIT_NAME` are present.
+- **Health Records & HIP Exchange (M2):**
+  - Pediatric charting for `ImmunizationRecord`, `WellnessRecord`, and `OPConsultRecord` wrapped in NRCeS `v6.5.0` FHIR R4 `DocumentBundle` resources (`Patient` = child, `RelatedPerson` = guardian when linked) with 5-level offline structural/terminology validation (`fullIgConformance: false`).
+  - Link-token generation, HIP-initiated linking, context-update notify, ABDM SMS deep-link notify (`sms/notify2`), user-initiated discovery/linking (`scrypt`-hashed CSPRNG OTP), consent handling, and `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM transfer with outbox retry.
+- **Consent & HIU Receipt (M3):**
+  - Consent request initiation (`consent_expiry` vs `data_erase_at`), HIU callbacks (`/api/v3/hiu/*`), AES-256-GCM encrypted ephemeral X25519 private keys (`keyVault.js`), separate `/api/m3/data-push` 8-stage decryption/validation/persistence, and idempotent `dataEraseAt` cleanup (`npm run retention:cleanup`).
+- **Professionals & Facilities (M4):**
+  - HPR practitioner Aadhaar link/status/verify, HP-ID creation, password login (`hpr_token` kept server-side), lookup, NHPR master-data fetch, HFR search/deduplication, 4-step facility onboarding, local CHIP clinic roster assignment, and admin-only facility-to-bridge linkage.
 
 ---
 
-## C. Technology Stack
+## C. Integration & Verification Status
 
-| Layer | Technologies & Versions (from project manifests) |
-|---|---|
-| **Frontend** | React `^19.3.1`, Vite `^8.4.0` |
-| **Backend** | Node.js (`v22.x` ESM), Express `^5.3.0`, `helmet` `^8.3.0`, `cors` `^2.8.6`, `dotenv` `^18.0.10` |
-| **Database** | PostgreSQL 17 (native installation), `pg` `^8.23.1` |
-| **API Documentation** | `swagger-ui-express` `^5.0.1` (OpenAPI 3.0.3 at `/api-docs` and `/api-docs.json`) |
-| **Auth & Security** | `HttpOnly` HMAC-signed operator cookies, `scrypt` password/OTP hashing, `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM (Fidelius), RSA-OAEP SHA-1 / PKCS#1 |
-| **Health Data Standard** | NRCeS ABDM FHIR Implementation Guide `R4` (`v6.5.0`, FHIR `4.0.1`) |
-| **Testing** | Node.js built-in test runner (`node --test`), Vitest `^5.1.2`, `@testing-library/react` `^16.3.3`, `jsdom` `^31.0.1` |
+| Area | Locally Tested (PG 17 / Unit) | Mocked External HTTP | Pending / Gated / Not Implemented | Sandbox-Tested |
+| :--- | :---: | :---: | :--- | :---: |
+| **Operator Auth & Anti-IDOR** | Yes | — | — | No |
+| **M1 Parent CHIP Account (Mobile + OTP)** | Yes (with injected `otpDeliveryFn`) | — | Live SMS provider (`503` when unset) | No |
+| **M1 Parent ABHA Enrol / Auth & Profile Sync** | PostgreSQL persistence verified | ABDM ABHA v3 mocked | Real ABDM Aadhaar e-KYC / OTP | No |
+| **M1 Child Patient Charts & Multi-Guardian Links** | Yes (PostgreSQL 17) | — | Child ABHA creation (`403` pending NHA `government` + `BENEFIT_NAME`) | No |
+| **M2 Clinical Records, FHIR & HIP Transfer** | FHIR & PG 17 verified | ABDM HIP & data-push mocked | External SMS OTP provider; Java FHIR IG conformance | No |
+| **M3 HIU Consent, Data Push & Retention** | Key vault, cleanup & PG 17 verified | ABDM HIU gateway mocked | Live external HIP data push & gateway JWT keys | No |
+| **M4 HPR & HFR Workflows** | Local PG 17 persistence verified | NHPR `/v4/int` mocked | External prof-facility registry API (local-only in CHIP) | No |
 
 ---
 
-## D. Architecture Overview
+## D. Technology Stack
+
+Exact versions verified from [`package-lock.json`](./package-lock.json) and active local runtime:
+
+| Component | Declared (`package.json`) | Resolved / Installed Version |
+| :--- | :--- | :--- |
+| **Runtime** | Node.js `v22.x` / npm `10.x` | Node.js `v22.16.0`, npm `10.9.2` |
+| **Frontend UI & Build** | `react ^19.3.1`, `react-dom ^19.3.1`, `vite ^8.4.0` | React `19.3.1`, React DOM `19.3.1`, Vite `8.4.0` |
+| **Backend Web Framework** | `express ^5.3.0`, `helmet ^8.3.0`, `cors ^2.8.6`, `dotenv ^18.0.10` | Express `5.3.0`, Helmet `8.3.0`, CORS `2.8.6`, dotenv `18.0.10` |
+| **Database** | PostgreSQL 17, `pg ^8.23.1` | Native PostgreSQL 17, `pg 8.23.1` |
+| **API Documentation** | `swagger-ui-express ^5.0.1` | `swagger-ui-express 5.0.1` (OpenAPI 3.0.3 at `/api-docs`) |
+| **Health Data & Crypto** | Native `node:crypto`, NRCeS R4 `v6.5.0` | `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM, RSA-OAEP SHA-1 / PKCS#1, `scrypt` |
+| **Testing Tools** | `node --test`, `vitest ^5.1.2`, `@testing-library/react ^16.3.3` | Node test runner, Vitest `5.1.2`, Testing Library `16.3.3`, `jsdom 31.0.1` |
+
+---
+
+## E. Architecture Overview
 
 ```mermaid
 flowchart LR
-  UI["React 19 Clinical UI (Vite :5173)"] -->|"HttpOnly Cookie + JSON /api/*"| API["Express 5 Backend (:4000)"]
-  API -->|"pg Pool (26 Tables)"| DB[("PostgreSQL 17")]
-  API -->|"Gateway Session + M1–M4 APIs"| ABDM["ABDM HIE-CM v3 & NHPR Sandbox"]
-  ABDM -->|"Bearer + Facility ID + Request-ID"| CB["/api/v3/* Callback Routes & Outbox"]
-  ABDM -->|"Encrypted Health Info Push"| PUSH["/api/m3/data-push"]
+  UI["React 19 Clinical UI (:5173)\n7 Clinical Views (Zero IDs/Passwords)"] -->|"HttpOnly Cookie + /api/*"| AUTH["Operator Auth & RBAC Middleware"]
+  AUTH --> API["Express 5 Backend (:4000)\nM1 Identity | M2 HIP | M3 HIU | M4 HPR/HFR"]
+  API --> FHIR["Internal FHIR R4 v6.5.0\nBuilders + 5-Level Validator"]
+  API --> DB[("PostgreSQL 17\n26 Tables (001-008)")]
+  API --> TRANSPORT["Shared ABDM Layer\nGateway Session, RSA Crypto, Outbox"]
+
+  TRANSPORT -.->|"Mocked Locally [Not Live-Tested]"| ABDM["External ABDM ABHA v3 & HIE-CM v3 Gateway"]
+  TRANSPORT -.->|"Mocked Locally [Not Live-Tested]"| NHPR["External NHPR v4/int (HPR/HFR/Bridge)"]
+  ABDM -.->|"Public HTTPS Required Externally\nBearer + X-HIP/HIU-ID + requestId"| CB["Inbound Callbacks\n/api/v3/* (Separate from Operator Cookie)"]
+  EXT_HIP["External HIP Partner"] -.->|"Public HTTPS / Curve25519 Push"| PUSH["POST /api/m3/data-push"]
+  CB --> API
+  PUSH --> API
 ```
 
-Detailed architecture and workflow documents are in [`docs/`](./docs/).
+For sequence diagrams across M1–M4 and internal reliability layers, see [`docs/CHIP_ARCHITECTURE.md`](./docs/CHIP_ARCHITECTURE.md) and [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md).
 
 ---
 
-## E. Project Structure
+## F. Project Structure
 
 ```text
 CHIP/
 ├── backend/
+│   ├── db/bootstrap.sql        # Local PostgreSQL role and database bootstrap script
 │   ├── src/
-│   │   ├── config/          # Environment parsing & ABHA v1.4 consent templates
-│   │   ├── db/              # Pool, migrations (001–008), db:check, retentionCleanup, seedDemo
-│   │   ├── docs/            # OpenAPI 3.0.3 specification (openapi.js)
-│   │   ├── routes/          # Operator auth, M1, M2, M3, M4, and /api/v3/* callback routers
-│   │   ├── services/        # abdm/, auth/, fhir/, m1/, m2/, m3/, m4/
-│   │   └── utils/           # Secret-redacting logger, keyVault, validation
-│   └── tests/               # Node.js test suite (M1–M4, FHIR, security, DB integration)
+│   │   ├── config/             # Environment parser (env.js) & ABHA v1.4 consent templates
+│   │   ├── db/                 # PG pool, migrations 001–008, db:check, retentionCleanup, seedDemo
+│   │   ├── docs/               # OpenAPI 3.0.3 definition (openapi.js)
+│   │   ├── routes/             # Operator, M1 Account/Enrol/Auth/Profile/Status, M2–M4 & /api/v3/* routers
+│   │   ├── services/           # abdm/, auth/, fhir/, m1/, m2/, m3/, m4/
+│   │   └── utils/              # Secret-redacting logger, AES-GCM keyVault, validation helpers
+│   └── tests/                  # Node.js test suite (10 test files covering M1–M4, security, FHIR, Edit 1–2)
 ├── frontend/
 │   └── src/
-│       ├── api/             # Fetch wrapper (client.js)
-│       ├── components/      # Clinical views (Overview, Patients, Records, Consent, HPR, HFR, Settings)
-│       └── App.test.jsx     # Vitest + Testing Library UI & privacy tests
-├── docs/                    # Architecture, schema, workflows, requirements, Q&A, and UI evidence
-├── .env.example             # Safe placeholder environment configuration
-└── package.json             # Root npm workspace scripts
+│       ├── api/client.js       # Fetch client wrapper for CHIP backend endpoints
+│       ├── components/         # AuthGate, clinical views, shared Primitives/Icons
+│       └── App.test.jsx        # Vitest clinical rendering and zero-ID privacy assertions
+├── docs/                       # Technical docs, ER diagram, requirements, deliverables, UI screenshots
+├── .env.example                # Safe placeholder configuration template
+├── .gitignore                  # Tracks docs/ & README; excludes .env, private keys, and local workspace config
+├── package.json                # Workspace scripts
+└── package-lock.json           # Unified root workspace lockfile
 ```
 
 ---
 
-## F. Prerequisites
+## G. Prerequisites
 
-- **Node.js:** `v22.x` (tested on `v22.16.0`; uses native `fetch`, `node --test`, `node --watch`, and `node:crypto` X25519/AES-GCM).
-- **npm:** `10.x` or later (workspaces support).
-- **PostgreSQL:** PostgreSQL 17 (native Windows/Linux service; Docker is not required).
-- **Configuration:** A local `.env` copied from `.env.example` with a local PostgreSQL `DATABASE_URL`.
+- **Operating System:** Windows 10/11 (setup and native service instructions are verified on Windows; Linux commands follow equivalent PostgreSQL/Node syntax but have not been directly verified here).
+- **Node.js & npm:** Node.js `v22.x` (`v22.16.0` verified) and npm `10.x` (`10.9.2` verified).
+- **PostgreSQL:** PostgreSQL `17` running locally on port `5432` (native Windows installation; Docker is not used).
 
 ---
 
-## G. Installation & Local Setup
+## H. Installation & Local Setup
 
-1. **Clone the repository and install dependencies:**
+1. **Clone the repository and install workspace dependencies:**
    ```bash
-   git clone https://github.com/shivanshu-singh-dev/CHIP
+   git clone <repository-url>
    cd CHIP
-   npm install
+   npm ci
    ```
-2. **Configure environment variables:**
-   ```bash
-   cp .env.example .env
+2. **Create `.env` from `.env.example`:**
+   ```powershell
+   Copy-Item .env.example .env
    ```
-   Update `DATABASE_URL` in `.env` with your local PostgreSQL credentials. Keep all ABDM secrets out of version control.
-3. **Create the PostgreSQL database (see [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md)) and run migrations:**
+   Edit `DATABASE_URL` in `.env` with your local `chip_app` PostgreSQL password. Keep ABDM placeholders unchanged if running locally without sandbox credentials.
+3. **Provision PostgreSQL 17, run migrations, and verify tables:**
+   Follow [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md) to run `backend/db/bootstrap.sql`, then:
    ```bash
    npm run migrate
    npm run db:check
    ```
-4. **Start the backend (`http://localhost:4000`) and frontend (`http://localhost:5173`):**
+4. **Start the backend and frontend dev servers:**
    ```bash
-   npm run dev:backend
-   npm run dev:frontend
+   npm run dev:backend    # Express API at http://localhost:4000
+   npm run dev:frontend   # Vite UI at http://localhost:5173 (proxies /api to :4000)
    ```
-5. **Access the application and API docs:**
-   - Clinical UI: `http://localhost:5173` (complete first-time administrator setup in the AuthGate on first launch)
-   - Swagger UI: `http://localhost:4000/api-docs` (OpenAPI JSON at `http://localhost:4000/api-docs.json`)
+5. **Access the application:**
+   - Healthcare UI: `http://localhost:5173` (complete initial clinic administrator setup in `AuthGate` on first launch)
+   - Swagger UI (developers only): `http://localhost:4000/api-docs` (`/api-docs.json`)
 
 ---
 
-## H. Demo Data
+## I. Demo Data
 
-To populate idempotent synthetic demonstration records (synthetic parents, dependent children, clinical records, and HPR/HFR fixtures with zero real Aadhaar numbers, OTPs, or login credentials):
+To populate idempotent synthetic demonstration data (2 guardians, 3 children, 3 FHIR-validated clinical records, 3 practitioners, and 2 clinic facilities — using synthetic values only):
 
 ```bash
 npm run seed:demo
 ```
 
-This script is safe to re-run and never creates operator passwords or real patient identifiers.
+`seed:demo` **never** creates operator login passwords/accounts and **never** uses real Aadhaar numbers, OTPs, or real patient records.
 
 ---
 
-## I. Testing & Validation Commands
+## J. Testing & Verification Commands
 
-| Command | Purpose |
-|---|---|
-| `npm run migrate` | Apply pending SQL migrations (`001`–`008`) |
-| `npm run db:check` | Verify PostgreSQL connectivity and all `26` expected tables |
-| `npm test` | Run backend (`node --test tests/*.test.js`) and frontend (`vitest run`) suites |
-| `npm run check` | Run `node --check` syntax validation on backend modules and Vite production build |
-| `npm run build` | Build the production frontend bundle (`frontend/dist/`) |
-| `npm run retention:cleanup` | Run idempotent `dataEraseAt` retention cleanup against PostgreSQL |
+| Command | Scope | Latest Observed Result |
+| :--- | :--- | :--- |
+| `npm run migrate` | Applies transactional SQL migrations `001`–`008` | `totalFiles: 8`, `alreadyApplied: 8` |
+| `npm run db:check` | Verifies PostgreSQL connection & `26` tables | `connected: true`, `missingTables: []` |
+| `npm run check` | `node --check` backend syntax + `vite build` | Clean syntax + production bundle built |
+| `npm test` | Backend `node --test tests/*.test.js` + Frontend `vitest run` | Executed after every edit; see verification report |
 
 ---
 
-## J. API Documentation
+## K. API Documentation
 
-Interactive Swagger/OpenAPI 3.0.3 documentation for internal CHIP endpoints is served at `http://localhost:4000/api-docs` (`/api-docs.json`), intentionally kept separate from the clinical UI navigation. See [`backend/src/docs/openapi.js`](./backend/src/docs/openapi.js) and [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md).
-
----
-
-## K. Deployment Prerequisites
-
-Before deploying CHIP outside local development:
-
-1. **PostgreSQL & TLS:** Managed PostgreSQL 17 with `PG_SSL=true` and `CHIP_KEY_ENCRYPTION_KEY` (64-char hex 32-byte key) + `CHIP_OPERATOR_SESSION_SECRET` configured.
-2. **HTTPS & Reverse Proxy:** Public HTTPS termination (`ABDM_INTEGRATION_MODE=external`, `ABDM_REQUIRE_PUBLIC_HTTPS=true`) routing `/api/v3/*` (`ABDM_BRIDGE_CALLBACK_URL`) and `/api/m3/data-push` (`ABDM_HIU_DATA_PUSH_URL`) as separate URLs.
-3. **Callback & Session Infrastructure:** Configure NHA callback JWT verification (`ABDM_CALLBACK_JWT_PUBLIC_KEY` / `ABDM_CALLBACK_JWKS_URL`), schedule `npm run retention:cleanup` via OS cron/scheduler, and replace in-memory M1 session maps with a shared store if scaling horizontally.
+Internal REST endpoints are documented using OpenAPI 3.0.3 in [`backend/src/docs/openapi.js`](./backend/src/docs/openapi.js) and served at `http://localhost:4000/api-docs` (`/api-docs.json`), separate from the healthcare application navigation. External ABDM/NHPR endpoint contracts and callbacks are documented in [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md).
 
 ---
 
-## L. Current Integration Limitations
+## L. Deployment Prerequisites
 
-- **No live ABDM sandbox execution:** External ABDM/NHPR calls were tested via mocked HTTP handlers; local PostgreSQL tests do not substitute for live sandbox verification.
-- **SMS OTP delivery unimplemented:** User-initiated linking and parent CHIP OTP challenges are decoupled via `otpDeliveryFn`; no external SMS provider is connected.
-- **Child ABHA eligibility:** Child ABHA creation (`authMethods: ["child"]`) and parent child-list retrieval remain blocked (`403 CHIP-CHILD-ABHA-UNAVAILABLE`) without NHA `government` + `BENEFIT_NAME` approval.
-- **FHIR IG conformance:** `bundleValidator.js` validates structural, canonical profile, cardinality, reference, and core terminology rules locally (`fullIgConformance: false`) rather than invoking the external Java HL7 FHIR IG Validator.
-- **Local professional-facility assignment:** `POST /api/m4/hfr/professional-links` records workplace associations locally in PostgreSQL rather than syncing to an external NHPR registry endpoint.
-
-See [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) for the complete list.
+CHIP is **not publicly deployed**. Server topology, TLS reverse-proxy configuration, distinct callback/data-push URL rules, vault secret requirements (`CHIP_OPERATOR_SESSION_SECRET`, `CHIP_KEY_ENCRYPTION_KEY`), session scaling prerequisites, and retention scheduling are documented in [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
 
 ---
 
-## M. Documentation Index
+## M. Key Limitations
 
+- **Zero live ABDM/NHPR sandbox runs:** All external gateway interactions were verified using mocked HTTP handlers only; sandbox evidence (Deliverable 7) is intentionally not supplied.
+- **No SMS provider integrated:** Parent CHIP account OTPs (`503 CHIP-SMS-DELIVERY-NOT-CONFIGURED`) and M2 user-linking OTPs require an external SMS provider (`otpDeliveryFn`).
+- **Child ABHA gated by NHA:** Child ABHA enrolment and child-list sync remain blocked (`403`) without NHA `government` + `BENEFIT_NAME` approval.
+- **No external FHIR IG / terminology server:** Offline validation reports `fullIgConformance: false`.
+- **Single-portal clinic operator boundary & local HPR-HFR assignment:** Staff login protects M1–M4 APIs, and professional-facility roster assignment is local to PostgreSQL.
+
+See [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) for the complete technical list.
+
+---
+
+## N. Documentation Index
+
+- [`docs/README.md`](./docs/README.md) — Documentation hub
+- [`docs/DELIVERABLES.md`](./docs/DELIVERABLES.md) — Assessment deliverables traceability matrix
 - [`docs/REQUIREMENTS.md`](./docs/REQUIREMENTS.md) — Functional, non-functional, and runtime requirements
-- [`docs/CHIP_ARCHITECTURE.md`](./docs/CHIP_ARCHITECTURE.md) — System architecture, security, and module boundaries
-- [`docs/M1_ARCHITECTURE.md`](./docs/M1_ARCHITECTURE.md) — Parent account, parent ABHA, and child identity model
-- [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) — PostgreSQL 17 schema (`001`–`008`, `26` tables) and ER diagram
-- [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md) — Local PostgreSQL installation, migration, and troubleshooting
-- [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md) — M1–M4 APIs, callbacks, payloads, and verification status
-- [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) — Resolved defects, remaining limitations, and external blockers
-- [`docs/AI_DEVELOPMENT.md`](./docs/AI_DEVELOPMENT.md) — AI-assisted development disclosure and manual verification notes
-- [`docs/TECHNICAL_QUESTIONS.md`](./docs/TECHNICAL_QUESTIONS.md) — Technical architecture and integration Q&A
-- [`docs/REFERENCES.md`](./docs/REFERENCES.md) — Authoritative ABDM, NHPR, and NRCeS FHIR references
-- [`docs/DEMO_OUTLINE.md`](./docs/DEMO_OUTLINE.md) — Synthetic demonstration walkthrough and UI evidence
+- [`docs/CHIP_ARCHITECTURE.md`](./docs/CHIP_ARCHITECTURE.md) — Complete system architecture & diagrams
+- [`docs/M1_ARCHITECTURE.md`](./docs/M1_ARCHITECTURE.md) — Parent account, parent ABHA, and child patient architecture
+- [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) — Complete 26-table PostgreSQL schema & ER diagram
+- [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md) — Local Windows PostgreSQL 17 setup guide
+- [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) — External deployment & reverse-proxy prerequisites
+- [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md) — M1–M4 workflows, sequence diagrams, and verification status
+- [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) — Genuine unresolved limitations & blockers
+- [`docs/TECHNICAL_QUESTIONS.md`](./docs/TECHNICAL_QUESTIONS.md) — Technical Q&A grounded in actual code
+- [`docs/AI_DEVELOPMENT.md`](./docs/AI_DEVELOPMENT.md) — Factual AI-assisted development & verification disclosure
+- [`docs/REFERENCES.md`](./docs/REFERENCES.md) — Authoritative external standards & documentation URLs
+- [`docs/DEMO_OUTLINE.md`](./docs/DEMO_OUTLINE.md) — Local application demo outline & synthetic screenshot index

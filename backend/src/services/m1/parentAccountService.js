@@ -137,6 +137,17 @@ export function createParentAccountService({
     return sess;
   }
 
+  function assertOtpDeliveryConfigured() {
+    if (typeof otpDeliveryFn !== 'function') {
+      throw new AbdmApiError({
+        message: 'Mobile OTP delivery is unavailable because no SMS delivery provider is configured.',
+        httpStatus: 503,
+        abdmCode: 'CHIP-SMS-DELIVERY-NOT-CONFIGURED',
+        abdmMessage: 'Mobile OTP delivery is unavailable because no SMS delivery provider is configured.'
+      });
+    }
+  }
+
   async function requestRegistrationOtp({ fullName, mobile, email = null }) {
     if (typeof fullName !== 'string' || !fullName.trim()) {
       throw new AbdmApiError({
@@ -155,6 +166,7 @@ export function createParentAccountService({
       });
     }
     const cleanMobile = assertValidMobile(mobile);
+    assertOtpDeliveryConfigured();
 
     const { challenge, otp } = createChallenge({
       purpose: 'register',
@@ -163,14 +175,12 @@ export function createParentAccountService({
       email
     });
 
-    if (typeof otpDeliveryFn === 'function') {
-      await otpDeliveryFn({
-        mobile: cleanMobile,
-        otp,
-        purpose: 'register',
-        challengeId: challenge.id
-      });
-    }
+    await otpDeliveryFn({
+      mobile: cleanMobile,
+      otp,
+      purpose: 'register',
+      challengeId: challenge.id
+    });
 
     return {
       challengeId: challenge.id,
@@ -211,6 +221,7 @@ export function createParentAccountService({
       });
     }
     const cleanMobile = assertValidMobile(mobile);
+    assertOtpDeliveryConfigured();
     const existing = await guardianRepo.findGuardianByMobile(cleanMobile);
     if (!existing) {
       throw new AbdmApiError({
@@ -235,14 +246,12 @@ export function createParentAccountService({
       guardianId: existing.id
     });
 
-    if (typeof otpDeliveryFn === 'function') {
-      await otpDeliveryFn({
-        mobile: cleanMobile,
-        otp,
-        purpose: 'login',
-        challengeId: challenge.id
-      });
-    }
+    await otpDeliveryFn({
+      mobile: cleanMobile,
+      otp,
+      purpose: 'login',
+      challengeId: challenge.id
+    });
 
     return {
       challengeId: challenge.id,
@@ -294,6 +303,7 @@ export function createParentAccountService({
       });
     }
     const cleanMobile = assertValidMobile(mobile);
+    assertOtpDeliveryConfigured();
     const existing = await guardianRepo.findGuardianByMobile(cleanMobile);
     if (!existing) {
       throw new AbdmApiError({
@@ -310,14 +320,12 @@ export function createParentAccountService({
       guardianId: existing.id
     });
 
-    if (typeof otpDeliveryFn === 'function') {
-      await otpDeliveryFn({
-        mobile: cleanMobile,
-        otp,
-        purpose: 'recover',
-        challengeId: challenge.id
-      });
-    }
+    await otpDeliveryFn({
+      mobile: cleanMobile,
+      otp,
+      purpose: 'recover',
+      challengeId: challenge.id
+    });
 
     return {
       challengeId: challenge.id,

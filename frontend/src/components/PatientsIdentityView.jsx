@@ -133,7 +133,7 @@ export default function PatientsIdentityView({ api, activeSession, onGuardianSes
             <div className="card-title-group">
               <h2>Child Patient Directory</h2>
               <p className="card-description">
-                Every child patient has an individual clinical chart anchored to an authorised parent or guardian where linked.
+                Every dependent child patient has an individual clinical chart managed by an authorised parent or guardian while keeping parent and child ABHA identities strictly separate.
               </p>
             </div>
             {patients.length > 0 ? (
@@ -153,14 +153,14 @@ export default function PatientsIdentityView({ api, activeSession, onGuardianSes
             <EmptyState
               icon="patients"
               title="No child patients registered yet"
-              description="Verify or register a guardian ABHA identity first, then add a child patient record to begin clinical charting."
+              description="Register or sign in to a parent or guardian account first, then add a child patient record to begin clinical charting."
               action={
                 <div className="button-row" style={{ justifyContent: 'center' }}>
                   <button type="button" className="btn btn-primary" onClick={() => setSubTab('verify')}>
-                    Verify Guardian Identity
+                    Parent Sign In / Register
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => setSubTab('register')}>
-                    Register ABHA Identity
+                    Create Parent ABHA
                   </button>
                 </div>
               }

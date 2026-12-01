@@ -12,7 +12,7 @@ export function createM1StatusRouter({ config, abdmFoundation }) {
     res.status(200).json({
       milestone: 'M1',
       prototypeMode: config.abdm.env,
-      identityStrategy: 'guardian_fallback',
+      identityStrategy: 'parent_managed_child_primary',
       integratorClassification: config.abdm.integratorType,
       consentWordingsFinalized: config.abdm.integratorType !== 'unconfirmed',
       childAbhaEnabled: childAbhaAllowed,
@@ -21,13 +21,14 @@ export function createM1StatusRouter({ config, abdmFoundation }) {
       operations: {
         gatewaySession: 'implemented_pending_sandbox_test',
         publicCertificateAndEncryption: 'implemented_pending_sandbox_test',
+        parentChipAccount: 'implemented_requires_sms_provider',
         aadhaarOtpEnrolment: 'implemented_pending_sandbox_test',
         aadhaarOtpLogin: 'implemented_pending_sandbox_test',
         mobileOtpLogin: 'implemented_pending_sandbox_test',
         profileRetrieval: 'implemented_pending_sandbox_test',
         guardianChildAssociation: 'implemented',
         childAbhaCreation: childAbhaAllowed
-          ? 'not_implemented'
+          ? 'implemented_pending_sandbox_test'
           : 'disabled_pending_nha_approval'
       }
     });

@@ -1,55 +1,56 @@
-# CHIP — Project Requirements (`REQUIREMENTS.md`)
+# CHIP — Project Requirements (`docs/REQUIREMENTS.md`)
 
-This document defines the implemented functional requirements, non-functional requirements, and runtime/infrastructure prerequisites for **CHIP** (Child Health Infrastructure Platform).
+This document specifies the functional, non-functional, security, and infrastructure requirements derived from the Child Health Infrastructure Platform (CHIP) codebase and assessment scope. It explicitly distinguishes **implemented core scope** from **optional or externally gated capabilities**.
 
 ---
 
 ## 1. Functional Requirements
 
-### 1.1 Parent/Guardian CHIP Account & ABHA (M1)
-- **Parent Registration & Login:** Parents/guardians register with full name, mandatory mobile number, and ephemeral mobile OTP verification, and sign in or recover access via registered mobile number + OTP without requiring Aadhaar.
-- **Parent's Own ABHA:** Parents may optionally authenticate an existing ABHA or enrol for an adult ABHA via Aadhaar OTP (`abha-enrollment` `v1.4` consent) and link it to their CHIP account.
-- **Aadhaar Non-Retention:** Parent Aadhaar numbers are used transiently for RSA-encrypted ABDM requests only, cleared from memory immediately after verification, and never stored in PostgreSQL, logs, transactions, or browser storage.
+### 1.1 Milestone 1 — Identity, Parent Accounts & Child Patient Separation
+| ID | Requirement | Status | Scope Category |
+| :--- | :--- | :--- | :--- |
+| **FR-M1-1** | Parent/guardian CHIP account registration (`fullName`, mandatory 10-digit `mobile`, email optional) verified via mobile OTP without requiring Aadhaar. | Implemented (`otpDeliveryFn` required -> `503 CHIP-SMS-DELIVERY-NOT-CONFIGURED` when unset) | Required (clinic-assisted under operator gate) |
+| **FR-M1-2** | Parent CHIP login and account recovery using verified mobile number + OTP (no Aadhaar on routine login). | Implemented (`otpDeliveryFn` required -> `503` when unset) | Required |
+| **FR-M1-3** | Parent's own ABHA creation via Aadhaar OTP (`abha-enrollment v1.4`) or existing ABHA login (Aadhaar/Mobile OTP) linked separately to `guardians`. | Implemented with mocked ABDM | Required |
+| **FR-M1-4** | Child patient profile (`children`) registered under a parent/guardian account (`guardianId` required) with independent identity and `child_abha_number = NULL` unless legitimately verified. | Implemented and locally tested (`PG 17`) | Required |
+| **FR-M1-5** | Support multiple dependent children per parent and multiple authorised guardians/nominees per child (`guardian_child_links`). | Implemented and locally tested (`PG 17`) | Required |
+| **FR-M1-6** | Prevent any guardian ABHA number/address from being copied to child records (`GUARDIAN_CHILD_ABHA_MISMATCH`). | Implemented and locally tested (`PG 17`) | Required |
+| **FR-M1-7** | Child ABHA enrolment (`authMethods: ["child"]`) and parent child-list sync (`GET /enrollment/profile/children`). | Gated (`403 CHIP-CHILD-ABHA-UNAVAILABLE` unless `government` + `BENEFIT_NAME`) | Gated by NHA eligibility |
+| **FR-M1-8** | Optional M1 journeys (Find ABHA by mobile, Scan & Share counter QR, Biometric/Demographic auth). | Deferred / Not implemented | Optional / Out of initial scope |
 
-### 1.2 Child Patient Profiles & Guardian Relationships (M1)
-- **Independent Child Identity:** Every child has an independent patient record (`children`) registered under a parent/guardian CHIP account without requiring a guardian ABHA or child ABHA.
-- **Identity Separation:** Guardian ABHA numbers and ABHA addresses must never be copied into child ABHA fields (`GUARDIAN_CHILD_ABHA_MISMATCH`).
-- **Guardian/Nominee Relationships:** `guardian_child_links` supports multiple children per parent account and multiple authorised guardians per child, tracking `relationship`, `nominee_role`, `verification_status`, `consent_status`, and audit timestamps.
-- **Child ABHA Eligibility:** Child ABHA creation (`authMethods: ["child"]`) and parent child-list retrieval are executed only when `ABDM_INTEGRATOR_TYPE=government` and `ABDM_BENEFIT_NAME` are configured; otherwise CHIP blocks the restricted call (`403 CHIP-CHILD-ABHA-UNAVAILABLE`) and keeps the child active in CHIP. Existing child ABHAs require verified ABDM `X-token` authentication before linking.
+### 1.2 Milestone 2 — Health Information Provider (HIP) & Clinical Records
+- **FR-M2-1:** Record pediatric visits for `ImmunizationRecord`, `WellnessRecord`, and `OPConsultRecord` persisted in `care_contexts` and `health_records`.
+- **FR-M2-2:** Generate NRCeS `v6.5.0` FHIR R4 `DocumentBundle` payloads with the child as `Patient`, optional guardian as `RelatedPerson`, and 5-level offline validation (`fullIgConformance: false`).
+- **FR-M2-3:** HIP link tokens, HIP-initiated linking, context-update notification (`/link/context/notify`), ABDM SMS deep-link notification (`/link/patient/links/sms/notify2`), and user-initiated discovery/linking (`scrypt` hashed CSPRNG OTP; SMS OTP gateway unimplemented).
+- **FR-M2-4:** Consent notification handling and paged `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM encrypted transfer with timeout detection and outbox retry (`/api/m2/notifications/:transactionId/retry`).
 
-### 1.3 Health Records & HIP Operations (M2)
-- **Clinical Charting:** Create and view child `ImmunizationRecord`, `WellnessRecord`, and `OPConsultRecord` entries linked to `care_contexts`.
-- **FHIR Document Bundles:** Generate and validate NRCeS `v6.5.0` `DocumentBundle` JSON identifying the child as `Patient` and including `RelatedPerson` (referencing the child `Patient`) when guardian details are present.
-- **HIP Linking & Data Transfer:** Support link-token generation, HIP-initiated care-context linking, context-update notification, ABDM SMS deep-link notification (`sms/notify2`), user-initiated discovery/linking (`scrypt`-hashed CSPRNG OTP), consent notification handling, and paged `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM health-info delivery with outbox retry.
+### 1.3 Milestone 3 — Health Information User (HIU) Consent & Receipt
+- **FR-M3-1:** Initiate consent requests with distinct `requestExpiry`, `consentExpiry`, and `dataEraseAt`.
+- **FR-M3-2:** Handle ABDM `/api/v3/hiu/*` callbacks (`on-init`, `notify`, `on-fetch`, `on-request`), excluding unimplemented consent-status polling (`on-status`).
+- **FR-M3-3:** Encrypt ephemeral X25519 private keys at rest (`keyVault.js`, fail-closed), validate/decrypt incoming `/api/m3/data-push` payloads across 8 isolated stages, and execute idempotent `dataEraseAt` cleanup (`npm run retention:cleanup` or admin `/api/m3/retention/cleanup`).
 
-### 1.4 Consent & HIU Operations (M3)
-- **Consent Management:** Initiate consent requests with distinct `requestExpiry`, `consentExpiry`, and `dataEraseAt`; process `/api/v3/hiu/*` callbacks; validate artefact status (`GRANTED`, `REVOKED`, `EXPIRED`) and date bounds.
-- **Health Information Receipt & Retention:** Encrypt ephemeral X25519 private keys at rest (`AES-256-GCM`), decrypt and validate incoming `/api/m3/data-push` bundles across 8 isolated stages, notify ABDM receipt, and enforce idempotent `dataEraseAt` cleanup (`npm run retention:cleanup`).
-
-### 1.5 Healthcare Professionals & Facilities (M4)
-- **HPR:** Practitioner Aadhaar redirect/status/verify, HPID creation, password login (`hpr_token` kept server-side), registration, lookup, and NHPR master-data retrieval (`categories`, `states`, `medicalCouncils`, `nurseCouncils`, `systemsOfMedicine`).
-- **HFR:** Facility search, deduplication, 4-step onboarding (`basic`, `additional`, `detailed`, `submit`), local CHIP professional-to-facility assignment, and admin-only facility-to-bridge linkage.
+### 1.4 Milestone 4 — HPR & HFR Registries
+- **FR-M4-1:** Practitioner Aadhaar redirect link (5-min expiry), password auth (`hpr_token` retained server-side), HPR registration/lookup, and NHPR master-data fetch (`categories`, `states`, `medicalCouncils`, `nurseCouncils`, `systemsOfMedicine`).
+- **FR-M4-2:** Facility search, deduplication (`/search/address/filter/deduplicate`), 4-step facility onboarding (`basic`, `additional`, `detailed`, `submit`), local CHIP professional-facility assignment, and admin-only facility-bridge linkage.
 
 ---
 
-## 2. Non-Functional Requirements
+## 2. Non-Functional, Security & Privacy Requirements
 
-- **Authentication & Authorisation:** `HttpOnly` HMAC-signed session cookies (`chip_operator_session`), `scrypt` password hashing, `admin | clinician | staff | operator` RBAC, `created_by_operator_id` row scoping, and admin-only guards on `/api/m3/retention/cleanup` and `/api/m4/hfr/bridge-links`.
-- **Data Confidentiality & Privacy:** Zero display of internal IDs, ABHA numbers/addresses, Aadhaar numbers, OTPs, tokens, or passwords in the clinical UI; secret-redacting structured logger (`logger.js`).
-- **Callback Validation & Idempotency:** Bearer + `X-HIP-ID`/`X-HIU-ID` checks, optional RSA/ECDSA JWT/JWKS verification, `response.requestId` / `REQUEST-ID` correlation, unique processed-callback indexing (`uq_abdm_callback_processed`), and durable outbound outbox (`abdm_outbound_notifications`).
-- **SSRF & Input Safety:** UUID parameter validation (`requireUuidParam`), `dataPushUrl` SSRF blocking (rejecting metadata/private/non-HTTPS external targets), and bounded retry/timeout handling.
-- **Auditability & Retention:** PostgreSQL `abdm_transactions`, `abdm_callback_deliveries`, `identity_remediation_audit`, and `retention_cleanup_runs`.
-- **Responsive UI:** Accessible desktop and mobile React clinical layout without developer diagnostics.
+- **NFR-SEC-1 (Operator RBAC & Anti-IDOR):** `HttpOnly` HMAC-signed session cookies (`chip_operator_session`), `scrypt` password hashing, `admin | clinician | staff | operator` roles, `created_by_operator_id` ownership isolation, and admin-only guards on `/api/m3/retention/cleanup` and `/api/m4/hfr/bridge-links`.
+- **NFR-SEC-2 (Aadhaar & OTP Non-Retention):** Aadhaar is accepted transiently for RSA-OAEP SHA-1 encryption, cleared from session memory upon completion, and never persisted in PostgreSQL, logs, transactions, seed data, or browser storage. Plaintext OTPs are never persisted or returned in HTTP responses.
+- **NFR-SEC-3 (Zero-Identifier Clinical UI):** UI never renders internal/database IDs, ABHA numbers/addresses, HPIDs, HFR IDs, transaction IDs, passwords, OTPs, tokens, or raw FHIR JSON.
+- **NFR-SEC-4 (SSRF & Callback Integrity):** Enforces HTTPS/non-private `dataPushUrl` in external mode, distinct callback vs data-push URLs, Bearer/JWT + facility ID + `requestId` correlation, duplicate suppression (`uq_abdm_callback_processed`), and outbox `ack_failed` tracking.
+- **NFR-AUDIT-1:** Structured secret-redacting logger (`logger.js`) and PostgreSQL audit tables (`abdm_transactions`, `abdm_callback_deliveries`, `abdm_outbound_notifications`, `consent_records`, `identity_remediation_audit`, `retention_cleanup_runs`).
 
 ---
 
 ## 3. Runtime & Infrastructure Requirements
 
-| Category | Requirement | Mandatory vs. Optional |
-|---|---|---|
-| **Runtime** | Node.js `v22.x` (`v22.16.0` verified), npm `10+` | Mandatory |
-| **Database** | PostgreSQL 17 (native Windows/Linux service) | Mandatory |
-| **Environment** | `.env` with `DATABASE_URL`, `CHIP_KEY_ENCRYPTION_KEY` (prod), `CHIP_OPERATOR_SESSION_SECRET` (prod) | Mandatory |
-| **ABDM Sandbox** | `ABDM_CLIENT_ID`, `ABDM_CLIENT_SECRET`, `ABDM_HIP_ID`, `ABDM_HIU_ID`, `ABDM_HFR_ID`, `ABDM_BRIDGE_ID` | Optional for local/mocked dev; mandatory for live sandbox |
-| **Public Ingress** | HTTPS reverse proxy for `ABDM_BRIDGE_CALLBACK_URL` and `ABDM_HIU_DATA_PUSH_URL` | Optional for local dev; mandatory for external sandbox |
-| **External SMS / IG** | Clinic SMS OTP provider (`otpDeliveryFn`), NHA Child ABHA approval (`ABDM_BENEFIT_NAME`), Java HL7 FHIR IG Validator | Optional / Deferred external dependencies |
+| Dependency | Verified Local Version | Mandatory vs. Optional |
+| :--- | :--- | :--- |
+| **Node.js** | `v22.16.0` (LTS v22.x) | Mandatory runtime |
+| **npm** | `10.9.2` (workspaces + lockfile v3) | Mandatory package manager |
+| **PostgreSQL** | PostgreSQL `17` (native Windows verified) | Mandatory persistence |
+| **ABDM / NHPR Sandbox** | HIE-CM v3 & NHPR `/v4/int` | Optional locally (mocked); mandatory for live sandbox |
+| **External SMS / IG Tooling** | Authoritative SMS provider, NHA `BENEFIT_NAME`, HL7 FHIR Java IG Validator | Deferred external dependencies |

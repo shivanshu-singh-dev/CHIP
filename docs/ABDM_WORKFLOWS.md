@@ -1,53 +1,139 @@
-# CHIP — ABDM Endpoints, Callbacks & Workflows
+# CHIP — ABDM Endpoints, Callbacks & Workflows (`docs/ABDM_WORKFLOWS.md`)
 
-Internal CHIP operator APIs (`/api/m1/*`–`/api/m4/*`, except `/api/m3/data-push`) require authenticated operator sessions (`CHIP_OPERATOR_AUTH_ENABLED=true`) and are documented for developers in Swagger at `/api-docs` (kept separate from the healthcare UI). External ABDM callbacks (`/api/v3/*`) and `/api/m3/data-push` bypass operator cookie auth and enforce ABDM callback/cryptographic checks.
+All internal operator APIs (`/api/m1/*`–`/api/m4/*`, except public health/capabilities endpoints and `/api/m3/data-push`) require authenticated clinic operator sessions (`CHIP_OPERATOR_AUTH_ENABLED=true`) and are documented in OpenAPI at `/api-docs`. External ABDM callbacks (`/api/v3/*`) and `/api/m3/data-push` bypass operator cookie auth and enforce ABDM callback/cryptographic checks.
 
 ---
 
-## 1. Internal CHIP Routes vs. External ABDM / NHPR Operations
+## 1. Milestone Verification Matrix
 
-| Area | Internal CHIP Route | External ABDM / NHPR Operation | Sync / Async | Local Verification Status |
+| Milestone | Implemented & Locally Tested (PG 17 / Unit) | Implemented with Mocked External HTTP | Local-Only | Gated / Not Implemented | Sandbox-Tested |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **M1 (Identity)** | Child patient charts, multi-guardian links, `GUARDIAN_CHILD_ABHA_MISMATCH`, Parent CHIP account service (with injected `otpDeliveryFn`) | Parent ABHA Aadhaar OTP enrol/login, Mobile OTP login, profile sync | Child registration & family directory | Parent mobile OTP SMS dispatch (`503` unset), Child ABHA enrol/list (`403` pending NHA approval), Find ABHA / Scan & Share / Biometrics | **None** |
+| **M2 (HIP)** | Clinical records CRUD, NRCeS `v6.5.0` FHIR `DocumentBundle` (`Patient` + `RelatedPerson`), `scrypt` OTP hash, outbox persistence | Link token, HIP link, `context/notify`, `sms/notify2`, user discover/init/confirm, consent notify, `Curve25519` push & `notify` retry | Clinical charting UI | External SMS OTP gateway; Java FHIR IG validator (`fullIgConformance: false`) | **None** |
+| **M3 (HIU)** | AES-GCM encrypted keyVault, consent validation, idempotent `dataEraseAt` retention cleanup (`retention_cleanup_runs`) | Consent init, consent notify + outbox ack, artefact fetch, HI request, `/api/m3/data-push` 8-stage receipt & notify | Received record clinical summary UI | Polling `/consent/request/status` (`on-status` removed); live external HIP partner push | **None** |
+| **M4 (HPR/HFR)** | Local PostgreSQL practitioner/facility persistence, bridge-link audit | HPR Aadhaar redirect/auth/password/create/lookup, masters, HFR search/dedup/4-step onboard, admin bridge link | `professional_facility_links` clinic roster assignment | External NHPR professional-facility workplace API | **None** |
+
+---
+
+## 2. Internal CHIP Routes vs. External ABDM / NHPR Operations
+
+| Module | Internal CHIP Endpoint | External ABDM / NHPR Endpoint | Sync / Async | Verification Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Auth** | `POST /api/operator/register`, `/login`, `/logout`, `GET /me` | Local `scrypt` + `HttpOnly` cookie sessions (`admin\|clinician\|staff\|operator`) | Sync HTTP | Locally verified |
-| **M1** | `POST /api/m1/account/register/*`, `/login/*`, `/recover/*`, `/link-abha` | Local Parent CHIP account (mandatory mobile + hashed ephemeral OTP, no Aadhaar) + optional Parent ABHA link | Sync HTTP | Locally verified (PG 17) |
-| **M1** | `POST /api/m1/enrol/aadhaar/otp`, `/verify` | `/abha/api/v3/enrollment/request/otp`, `/enrol/byAadhaar` (Parent adult ABHA, transient Aadhaar) | Sync HTTP | Implemented, mocked ABDM |
-| **M1** | `POST /api/m1/auth/aadhaar/*`, `/mobile/*` | `/abha/api/v3/profile/login/request/otp`, `/verify`, `/verify/user` (Parent existing ABHA) | Sync HTTP | Implemented, mocked ABDM |
-| **M1** | `POST /api/m1/children`, `GET /children/:id`, `POST /children/:id/guardians` | Local independent child patient charts & multi-guardian/nominee links (no ABHA required) | Sync HTTP | Locally verified (PG 17) |
-| **M1** | `POST /api/m1/children/:id/abha/enrol`, `/sync-abha`, `/link-verified` | `/enrol/byAadhaar` (`child`), `/enrollment/profile/children`, `/profile/account` (`403` unless NHA `government` + `BENEFIT_NAME`) | Sync HTTP | Gated / Mocked ABDM |
-| **M2** | `POST /api/m2/link-token/generate` | `/api/hiecm/v3/token/generate-token` + `/api/v3/hip/token/on-generate-token` | Async `202` + Callback | Implemented, mocked ABDM |
-| **M2** | `POST /api/m2/link/carecontext`, `/context/notify`, `/sms/notify`, `/notifications/:txnId/retry` | `/api/hiecm/hip/v3/link/carecontext`, `/link/context/notify`, `/link/patient/links/sms/notify2`, `/health-information/notify` | Async `202` + Outbox | Implemented, mocked ABDM |
-| **M2** | User-Initiated Discovery & Link | `/api/v3/hip/patient/care-context/discover` (`X-HIU-ID`), `/init`, `/confirm` | Async Callbacks | Implemented, mocked ABDM |
-| **M2** | Inbound Consent & Encrypted Push | `/api/v3/consent/request/hip/notify`, `/api/v3/hip/health-information/request` | Async Callbacks + `Curve25519` Push | Implemented, mocked ABDM |
-| **M3** | `POST /api/m3/consent-requests` | `/api/hiecm/consent/v3/request/init` + `/api/v3/hiu/consent/request/on-init`, `/notify` | Async `202` + Callbacks | Implemented, mocked ABDM |
-| **M3** | `POST /api/m3/consent-artefacts/:id/fetch` | `/api/hiecm/consent/v3/fetch` + `/api/v3/hiu/consent/on-fetch` | Async `202` + Callback | Implemented, mocked ABDM |
-| **M3** | `POST /api/m3/health-information/request` | `/api/hiecm/data-flow/v3/health-information/request` + `/on-request` | Async `202` + Callback | Implemented, mocked ABDM |
-| **M3** | `POST /api/m3/data-push`, `POST /notifications/:txnId/retry` | External HIP Push -> 8-Stage Processing -> Outbox `/health-information/notify` | Push + Outbox | Implemented, mocked ABDM |
-| **M3** | `POST /api/m3/retention/cleanup` (Admin) or CLI `retention:cleanup` | Internal data-erasure sweep past `data_erase_at` | Sync / CLI | Locally verified (PG 17) |
-| **M4** | `POST /api/m4/hpr/*`, `GET /lookup`, `GET /masters/:type` | NHPR `/aadhaar/generateLink`, `/api/v1/auth/authPassword`, `/register-professional-new`, `/v1/search/*` | Sync HTTP | Implemented, mocked NHPR |
-| **M4** | `POST /api/m4/hfr/facilities/*`, `/deduplicate`, `/bridge-links` (Admin) | NHPR `/v1.5/facility/*`, `/search/address/filter/deduplicate`, `/v1/bridges/MutipleHRPAddUpdateServices` | Sync HTTP | Implemented, mocked NHPR |
+| **Auth** | `POST /api/operator/register`, `/login`, `/logout`, `GET /me` | Local `scrypt` + `HttpOnly` signed cookies | Sync HTTP | Locally tested |
+| **M1** | `POST /api/m1/account/register/*`, `/login/*`, `/recover/*` | Local Parent CHIP account (returns `503` unless SMS provider configured) | Sync HTTP | Locally tested (SMS unimplemented) |
+| **M1** | `POST /api/m1/account/link-abha`, `GET /m1/profile/abha` | `/abha/api/v3/profile/account` + local PG guardian ABHA link | Sync HTTP | Mocked ABDM |
+| **M1** | `POST /api/m1/enrol/aadhaar/otp`, `/verify`, `POST /auth/aadhaar/*`, `/mobile/*` | `/abha/api/v3/enrollment/*`, `/profile/login/*` (Parent's own ABHA; transient Aadhaar) | Sync HTTP | Mocked ABDM |
+| **M1** | `POST /api/m1/children`, `/guardians/:id/children`, `POST /children/:id/guardians` | Local PostgreSQL child profiles & `guardian_child_links` (`guardianId` required; zero ABHA copied) | Sync HTTP | Locally tested (`PG 17`) |
+| **M1** | `POST /api/m1/children/:id/abha/enrol`, `/sync-abha`, `/link-verified` | `/enrol/byAadhaar` (`authMethods: ["child"]`), `/enrollment/profile/children`, `/profile/account` | Sync HTTP | Gated (`403`) / Mocked ABDM |
+| **M2** | `POST /api/m2/link-token/generate` | `/api/hiecm/v3/token/generate-token` + `/api/v3/hip/token/on-generate-token` | Async `202` | Mocked ABDM |
+| **M2** | `POST /api/m2/link/carecontext`, `/context/notify`, `/sms/notify` | `/api/hiecm/hip/v3/link/carecontext`, `/link/context/notify`, `/link/patient/links/sms/notify2` | Async `202` | Mocked ABDM |
+| **M2** | User Discovery, Init, Confirm & Encrypted Push | `/api/v3/hip/patient/care-context/discover`, `/init`, `/confirm`, `/consent/request/hip/notify`, `/hip/health-information/request` | Callbacks + Push | Mocked ABDM |
+| **M2/M3** | `POST /api/m2/notifications/:txnId/retry`, `POST /api/m3/notifications/:txnId/retry` | `/api/hiecm/data-flow/v3/health-information/notify` (outbox retry) | Async `202` | Mocked ABDM |
+| **M3** | `POST /api/m3/consent-requests`, `POST /consent-artefacts/:id/fetch` | `/api/hiecm/consent/v3/request/init`, `/fetch` + `/api/v3/hiu/*` callbacks | Async `202` | Mocked ABDM |
+| **M3** | `POST /api/m3/health-information/request`, `POST /api/m3/data-push` | `/api/hiecm/data-flow/v3/health-information/request` + external encrypted push -> outbox notify | Async `202` + Push | Mocked ABDM |
+| **M3** | `POST /api/m3/retention/cleanup` (Admin) or `npm run retention:cleanup` | Internal data-erasure sweep past `data_erase_at` | Sync / CLI | Locally tested (`PG 17`) |
+| **M4** | `POST /api/m4/hpr/*`, `GET /lookup`, `GET /masters/:type` | NHPR `/aadhaar/generateLink`, `/v1/auth/authPassword`, `/register-professional-new`, `/masters/*` | Sync HTTP | Mocked NHPR |
+| **M4** | `POST /api/m4/hfr/*`, `/deduplicate`, `/bridge-links` (Admin) | NHPR `/search/address/filter/deduplicate`, `/v1.5/facility/*`, `/v1/bridges/MutipleHRPAddUpdateServices` | Sync HTTP | Mocked NHPR |
+| **M4** | `POST /api/m4/hfr/professional-links` | Local `professional_facility_links` clinic roster assignment only | Sync HTTP | Local-only |
 
 ---
 
-## 2. Callback Authenticity, Middleware Isolation & Outbox Reliability
+## 3. Sequence Diagrams (M2, M3, M4)
 
-- **Router Scoping:** `m2CallbackRoutes.js` restricts its auth/idempotency middleware strictly to `['/v3/hip', '/v3/link', '/v3/consent/request/hip']`, keeping `/api/v3/hiu/*` isolated for `m3CallbackRoutes.js`.
-- **Callback Checks ([`callbackAuth.js`](../backend/src/services/abdm/callbackAuth.js)):**
-  1. `Authorization: Bearer <token>` required (`401` if absent). Validates RS256/RS384/RS512/ES256 JWT signatures, `alg !== 'none'`, `exp`/`nbf`/`iss`/`aud`, and JWKS `kid` rotation when `ABDM_CALLBACK_JWT_PUBLIC_KEY` or `ABDM_CALLBACK_JWKS_URL` is configured (and rejects expired 3-part JWT `exp` claims even unconfigured).
-  2. `X-HIP-ID` / `X-HIU-ID` verified against configured facility ID (`403` on mismatch).
-  3. Strict `requestId` correlation (`response.requestId` on answer callbacks; `REQUEST-ID` header on request callbacks; never falls back to `transactionId`; rejects missing/malformed IDs with `400`).
-  4. Duplicate idempotency via `abdm_callback_deliveries`; mandatory outbound acknowledgement failures record `processed_status = 'ack_failed'` (`HTTP 502`) via [`outboundOutbox.js`](../backend/src/services/abdm/outboundOutbox.js) so failed deliveries are never marked `'processed'` and remain retryable.
+*(See [`M1_ARCHITECTURE.md`](./M1_ARCHITECTURE.md) for M1 sequence diagrams.)*
+
+### 3.1 M2 HIP Linking, ABDM Notifications & Encrypted Health Information Transfer
+
+```mermaid
+sequenceDiagram
+  participant Staff as Clinic Staff
+  participant HIP as CHIP M2 Service (recordService / hipService)
+  participant DB as PostgreSQL (M2 + Outbox)
+  participant GW as ABDM Gateway [Mocked Locally]
+  participant HIU as External HIU [Mocked]
+
+  Staff->>HIP: Create clinical record (POST /api/m2/records)
+  HIP->>HIP: Build NRCeS FHIR R4 DocumentBundle (Patient=Child, RelatedPerson=Guardian)
+  HIP->>DB: Persist care_contexts + health_records (validated offline)
+
+  opt ABDM HIP Linking & Notifications [Mocked]
+    HIP->>GW: POST /v3/token/generate-token -> Callback /v3/hip/token/on-generate-token
+    HIP->>GW: POST /hip/v3/link/carecontext or /link/context/notify or /link/patient/links/sms/notify2
+    Note right of HIP: User-init /link/care-context/init generates scrypt OTP locally; SMS OTP provider NOT implemented
+  end
+
+  GW->>HIP: POST /api/v3/consent/request/hip/notify (GRANTED)
+  HIP->>DB: Upsert hip_consents & record abdm_callback_deliveries
+  HIP->>GW: Outbox POST /api/hiecm/consent/v3/request/hip/on-notify
+  GW->>HIP: POST /api/v3/hip/health-information/request (dataPushUrl, keyMaterial)
+  HIP->>HIP: Check SSRF dataPushUrl, GRANTED status, data_erase_at, dateRange, hiTypes
+  HIP->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/on-request
+  loop Per record page
+    HIP->>HIP: Curve25519 ECDH + HKDF-SHA256 + AES-256-GCM encrypt
+    HIP->>HIU: POST dataPushUrl (pageNumber, pageCount, timeout)
+  end
+  HIP->>GW: Outbox POST /health-information/notify (DELIVERED/ERRORED)
+```
+
+### 3.2 M3 HIU Consent, Encrypted Receipt (`/api/m3/data-push`) & Retention Erasure
+
+```mermaid
+sequenceDiagram
+  participant Staff as Clinic Clinician / Staff
+  participant HIU as CHIP M3 Service (hiuService / keyVault)
+  participant GW as ABDM Gateway [Mocked Locally]
+  participant HIP as External HIP [Mocked]
+  participant DB as PostgreSQL (M3 + Outbox)
+
+  Staff->>HIU: POST /api/m3/consent-requests (rejects guardian ABHA as child)
+  HIU->>GW: POST /api/hiecm/consent/v3/request/init
+  GW-->>HIU: Callback /api/v3/hiu/consent/request/on-init (consentRequestId)
+  GW-->>HIU: Callback /api/v3/hiu/consent/request/notify (GRANTED + consentArtefacts)
+  HIU->>GW: Outbox POST /api/hiecm/consent/v3/request/hiu/on-notify
+  Note over HIU,GW: Polling consent/request/status (/on-status) is NOT implemented
+
+  Staff->>HIU: POST /api/m3/health-information/request
+  HIU->>HIU: Generate X25519 keypair + AES-256-GCM encrypt private key (keyVault.js)
+  HIU->>GW: POST /api/hiecm/data-flow/v3/health-information/request (dataPushUrl)
+  GW-->>HIU: Callback /api/v3/hiu/health-information/on-request
+
+  HIP->>HIU: POST /api/m3/data-push (encrypted FHIR entries)
+  HIU->>DB: 8-Stage Processing (Decrypt -> Integrity -> FHIR Validate -> Consent Scope -> Persist)
+  HIU->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/notify (RECEIVED/FAILED)
+  Note over HIU,DB: Admin POST /api/m3/retention/cleanup or CLI npm run retention:cleanup erases PHI & keys past data_erase_at
+```
+
+### 3.3 M4 HPR Practitioner, HFR 4-Step Onboarding, Local Roster & Bridge Link
+
+```mermaid
+sequenceDiagram
+  participant Staff as Clinic Admin / Staff
+  participant M4 as CHIP M4 Services (hprService / hfrService)
+  participant NHPR as NHPR v4/int [Mocked Locally]
+  participant DB as PostgreSQL (M4 Tables)
+
+  Staff->>M4: HPR Aadhaar Link (/hpr/aadhaar/link) or Password Login (/hpr/auth/password)
+  M4->>NHPR: POST /aadhaar/generateLink or /api/v1/auth/authPassword
+  NHPR-->>M4: Server-side hprToken stored in hpr_auth_sessions
+  Staff->>M4: Lookup Masters (/hpr/masters/:type) or Register Professional
+  M4->>NHPR: GET /hpid/get/categories or /apis/v1/masters/* | POST /register-professional-new
+  M4->>DB: Upsert hpr_professionals
+
+  Staff->>M4: Search / Deduplicate Facility -> 4-Step Onboarding (basic -> additional -> detailed -> submit)
+  M4->>NHPR: POST /search/address/filter/deduplicate -> /v1.5/facility/*
+  M4->>DB: Upsert hfr_facilities
+
+  Staff->>M4: Assign Practitioner to Clinic Facility (POST /api/m4/hfr/professional-links)
+  M4->>DB: Insert professional_facility_links [Local CHIP PostgreSQL Only — No External NHPR Call]
+
+  Staff->>M4: Admin-Only Link Facility to Bridge (POST /api/m4/hfr/bridge-links)
+  M4->>NHPR: POST /v1/bridges/MutipleHRPAddUpdateServices [Mocked]
+  M4->>DB: Upsert facility_bridge_links
+```
 
 ---
 
-## 3. Data-Receipt Endpoint Separation & Hosting Requirements
+## 4. Callback Authenticity, Middleware Isolation & Outbox Reliability
 
-- **`ABDM_BRIDGE_CALLBACK_URL` vs `ABDM_HIU_DATA_PUSH_URL`:** Kept strictly separate (`validateConfiguredDataReceiptUrl` in [`validation.js`](../backend/src/utils/validation.js)).
-- **Local vs External Mode:** In default `ABDM_INTEGRATION_MODE=local`, `http://localhost:4000/api/m3/data-push` is permitted for local development/testing. When `ABDM_INTEGRATION_MODE=external`, `ABDM_REQUIRE_PUBLIC_HTTPS=true`, or `NODE_ENV=production`, CHIP requires `https://`, rejects loopback/private/metadata hosts, enforces path `/api/m3/data-push`, forbids embedded URL credentials (`user:pass@`), and rejects collisions with `ABDM_BRIDGE_CALLBACK_URL`.
-- **Reverse Proxy:** External peers must reach CHIP through a TLS-terminating reverse proxy (Nginx/Caddy/ALB) routing public `https://<host>/api/v3/*` and `https://<host>/api/m3/data-push` cleanly to Express.
-
----
-
-## 4. Internal FHIR Validation & Retention Housekeeping
-
-- **FHIR Validation Levels ([`bundleValidator.js`](../backend/src/services/fhir/bundleValidator.js)):** Both outgoing M2 records and incoming M3 `/api/m3/data-push` bundles report five explicit conformance flags (`jsonParsed`, `genericFhirValid`, `abdmProfileValid`, `terminologyValid`, `fullIgConformance: false`).
-- **Retention Housekeeping ([`hiuRepository.js`](../backend/src/services/m3/hiuRepository.js), [`retentionCleanup.js`](../backend/src/db/retentionCleanup.js)):** Run via `npm run retention:cleanup` (or admin `POST /api/m3/retention/cleanup`). Runs atomically inside PostgreSQL to erase expired `hiu_received_records.fhir_bundle` (`{}`), clear `ephemeral_private_key_pem` (`[ERASED]`), scrub expired `hiu_consent_artefacts.raw_artefact` (`NULL`), expire consent statuses, avoid active or `notify_status='failed'` transfers, preserve non-PHI audit hashes, and log outcomes in `retention_cleanup_runs`.
+- **Router Scoping:** [`m2CallbackRoutes.js`](../backend/src/routes/m2CallbackRoutes.js) restricts its middleware to `['/v3/hip', '/v3/link', '/v3/consent/request/hip']`; [`m3CallbackRoutes.js`](../backend/src/routes/m3CallbackRoutes.js) handles `/v3/hiu/*` (`on-init`, `notify`, `on-fetch`, `on-request` — stale `on-status` removed).
+- **Checks in [`callbackAuth.js`](../backend/src/services/abdm/callbackAuth.js):** Requires `Authorization: Bearer <token>` (plus RSA/ECDSA JWT & JWKS verification when configured), validates `X-HIP-ID` / `X-HIU-ID`, enforces `response.requestId` on answer callbacks (`REQUEST-ID` header on inbound request callbacks), suppresses duplicates via `uq_abdm_callback_processed`, and marks failed outbound acknowledgements as `processed_status = 'ack_failed'` (`HTTP 502`).

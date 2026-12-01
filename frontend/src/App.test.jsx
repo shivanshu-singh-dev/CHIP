@@ -29,7 +29,7 @@ function createMockApi(overrides = {}) {
         ok: true,
         status: 200,
         body: {
-          identityStrategy: 'guardian_fallback',
+          identityStrategy: 'parent_managed_child_primary',
           integratorClassification: 'unconfirmed',
           consentWordingsFinalized: false,
           childAbhaEnabled: false,

@@ -118,7 +118,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
     setTxStatus('success');
     setStatusMessage(
       res.body?.isNew === false
-        ? 'Existing guardian health identity linked.'
+        ? 'Existing parent or guardian ABHA identity linked.'
         : 'Parent or guardian ABHA identity registered.'
     );
     onEnrolled?.({
@@ -180,7 +180,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
         <div className="card-title-group">
           <h2>Register Parent or Guardian ABHA Identity</h2>
           <p className="card-description">
-            Verify a guardian with Aadhaar OTP to establish a trusted identity anchor for linked child records.
+            Verify an adult parent or guardian with Aadhaar OTP to create or connect their own personal ABHA identity (never copied to child patients).
           </p>
         </div>
         <StatusBadge tone={badgeTone} label={badgeLabel} />

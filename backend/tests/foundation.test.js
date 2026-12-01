@@ -160,7 +160,7 @@ test('Express endpoints expose health, DB status, M1 capabilities, and OpenAPI s
     const capRes = await fetch(`${baseUrl}/api/m1/capabilities`);
     assert.equal(capRes.status, 200);
     const capBody = await capRes.json();
-    assert.equal(capBody.identityStrategy, 'guardian_fallback');
+    assert.equal(capBody.identityStrategy, 'parent_managed_child_primary');
     assert.equal(capBody.childAbhaEnabled, false);
     assert.equal(capBody.consentWordingsFinalized, false);
     assert.equal(capBody.operations.childAbhaCreation, 'disabled_pending_nha_approval');
