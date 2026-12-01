@@ -14,7 +14,8 @@ export function createM2RecordRepository(pool) {
     async getChildById(childId) {
       assertPool();
       const res = await pool.query(
-        `SELECT c.*, gcl.guardian_id, gcl.relationship,
+        `SELECT c.*, gcl.guardian_id, gcl.relationship, gcl.nominee_role,
+                g.full_name AS guardian_name,
                 g.preferred_abha_address AS guardian_abha_address, g.mobile_masked AS guardian_mobile
          FROM children c
          LEFT JOIN guardian_child_links gcl ON gcl.child_id = c.id AND gcl.is_primary = TRUE
@@ -34,10 +35,12 @@ export function createM2RecordRepository(pool) {
         whereClause = `WHERE (c.created_by_operator_id IS NULL OR c.created_by_operator_id = $1)`;
       }
       const res = await pool.query(
-        `SELECT c.id, c.chip_patient_code, c.full_name, c.date_of_birth, c.gender, c.child_abha_number,
+        `SELECT c.id, c.chip_patient_code, c.full_name, c.date_of_birth, c.gender,
+                c.child_abha_number, c.child_abha_address, c.abha_status, c.abha_verified,
                 c.created_at, g.id AS guardian_id, g.full_name AS guardian_name,
                 g.preferred_abha_address AS guardian_abha_address,
                 gcl.relationship AS guardian_relationship,
+                gcl.nominee_role AS guardian_nominee_role,
                 g.kyc_verified AS guardian_kyc_verified
          FROM children c
          LEFT JOIN guardian_child_links gcl ON gcl.child_id = c.id AND gcl.is_primary = TRUE

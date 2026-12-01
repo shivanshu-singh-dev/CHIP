@@ -453,6 +453,16 @@ export function validateFhirDocumentBundle(bundle, expectedHiType) {
     profileErrorsList.push('OPConsultRecord bundle must contain an Encounter resource.');
   }
 
+  // Verify RelatedPerson entries reference the child Patient resource
+  for (const e of entries) {
+    if (e?.resource?.resourceType === 'RelatedPerson') {
+      const rp = e.resource;
+      if (!rp.patient?.reference || entryMap.get(rp.patient.reference)?.resourceType !== 'Patient') {
+        genericErrors.push('RelatedPerson.patient.reference must resolve to the child Patient entry.');
+      }
+    }
+  }
+
   // Verify every internal reference resolves within the Bundle
   const refs = collectReferences(bundle);
   const unresolvedReferences = [];

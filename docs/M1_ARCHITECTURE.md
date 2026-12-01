@@ -4,14 +4,22 @@ This document summarizes the implemented **Milestone 1 (M1)** architecture, Post
 
 ---
 
-## 1. Identity Strategy (Guardian Fallback)
+## 1. Identity Model (Parent Account, Parent ABHA & Child Patient Separation)
 
-- Official ABDM documentation restricts `POST /abha/api/v3/enrollment/enrol/byAadhaar` (`authMethods: ["child"]`) to **NHA-approved Government integrators** with an assigned `BENEFIT_NAME`.
-- Until WombTo18 confirms integrator classification (`private` vs. `government`) and NHA Child ABHA eligibility:
-  - CHIP enrols and authenticates **Parents/Guardians** via Aadhaar OTP enrolment, Aadhaar OTP login, and Mobile OTP login.
-  - Guardians are stored in `guardians` (`abha_number` unique `NN-NNNN-NNNN-NNNN`).
-  - Internal child patient records are stored separately in `children` (`child_abha_number` remains `NULL`) and linked via `guardian_child_links`.
-  - `POST /api/m1/enrol/child` returns `403 CHIP-CHILD-ABHA-DISABLED`.
+CHIP enforces three distinct identity concepts:
+
+1. **Parent/Guardian CHIP Account (`guardians` mobile-verified account):**
+   - Registered with full name, mandatory mobile number, and ephemeral mobile OTP verification (no Aadhaar required).
+   - Normal login and account recovery use the registered verified mobile number + OTP.
+   - Manages one or more dependent children and authorised guardian/nominee links (`guardian_child_links`).
+2. **Parent/Guardian's Own ABHA (`guardians.abha_number`, `abha_linked`):**
+   - Separate optional workflow: parents may authenticate an existing ABHA or enrol via adult Aadhaar OTP (`POST /abha/api/v3/enrollment/enrol/byAadhaar`) and link it to their CHIP account.
+   - **Aadhaar non-retention:** Parent Aadhaar is strictly transient, RSA-encrypted in-process, cleared from server memory upon verification, and never persisted in PostgreSQL, logs, transaction history, or browser storage. OTP values are never persisted.
+3. **Child Patient & Child's Own ABHA (`children`):**
+   - The child is always the primary patient (`Patient` in FHIR Document Bundles) and owns their own clinical records and Care Contexts.
+   - A child can be registered independently (`POST /api/m1/children`) or under a parent account without requiring a parent or child ABHA.
+   - **No guardian ABHA substitution:** Guardian ABHA numbers/addresses are never copied onto child records (`GUARDIAN_CHILD_ABHA_MISMATCH` guard in M1, M2, and M3).
+   - **Child ABHA Eligibility:** Official ABDM Child ABHA creation (`POST /abha/api/v3/enrollment/enrol/byAadhaar` with `authMethods: ["child"]` + `BENEFIT_NAME`) and `GET /abha/api/v3/enrollment/profile/children` are restricted to **NHA-approved Government integrators** with an assigned `BENEFIT_NAME`. When eligibility is not established (`private` or `unconfirmed`), CHIP blocks the restricted call (`403 CHIP-CHILD-ABHA-UNAVAILABLE`) and keeps the child active without an ABHA. Existing child ABHAs can only be linked after verified ABDM `X-token` authentication (`POST /api/m1/children/:childId/abha/link-verified`).
 
 ---
 
@@ -44,4 +52,5 @@ Documented interactively at `/api-docs` and `/api-docs.json`:
 - **Health & Status:** `GET /api/health`, `GET /api/health/db`, `GET /api/m1/capabilities`, `GET /api/abdm/foundation/status`
 - **Enrolment:** `GET /api/m1/enrol/consent`, `POST /api/m1/enrol/aadhaar/otp`, `POST /api/m1/enrol/aadhaar/resend-otp`, `POST /api/m1/enrol/aadhaar/verify`, `POST /api/m1/enrol/mobile/request-otp`, `POST /api/m1/enrol/mobile/verify`, `GET /api/m1/enrol/abha-address/suggestions`, `POST /api/m1/enrol/abha-address`, `POST /api/m1/enrol/child` (disabled)
 - **Authentication:** `POST /api/m1/auth/aadhaar/otp`, `POST /api/m1/auth/aadhaar/verify`, `POST /api/m1/auth/mobile/otp`, `POST /api/m1/auth/mobile/verify`, `POST /api/m1/auth/mobile/select-user`, `POST /api/m1/auth/resend-otp`, `POST /api/m1/auth/refresh`
-- **Profile & Child Link:** `GET /api/m1/profile/abha`, `GET /api/m1/guardians/:guardianId`, `POST /api/m1/guardians/:guardianId/children`
+- **Parent CHIP Account:** `POST /api/m1/account/register/request-otp`, `POST /api/m1/account/register/verify`, `POST /api/m1/account/login/request-otp`, `POST /api/m1/account/login/verify`, `POST /api/m1/account/recover/request-otp`, `POST /api/m1/account/recover/verify`, `POST /api/m1/account/link-abha`
+- **Profile, Child Identity & Guardian Links:** `GET /api/m1/profile/abha`, `GET /api/m1/guardians/:guardianId`, `POST /api/m1/guardians/:guardianId/children`, `POST /api/m1/children`, `GET /api/m1/children/:childId`, `POST /api/m1/children/:childId/guardians`, `POST /api/m1/children/:childId/abha/enrol`, `POST /api/m1/children/:childId/abha/link-verified`, `POST /api/m1/guardians/:guardianId/children/sync-abha`

@@ -1,6 +1,6 @@
-# CHIP — PostgreSQL Database Schema (`001`–`007`)
+# CHIP — PostgreSQL Database Schema (`001`–`008`)
 
-CHIP uses **native Windows PostgreSQL 17** with **7** transactional SQL migrations (`backend/src/db/migrations/001_*.sql` through `007_*.sql`) totaling **25 tables**.
+CHIP uses **native Windows PostgreSQL 17** with **8** transactional SQL migrations (`backend/src/db/migrations/001_*.sql` through `008_*.sql`) totaling **26 tables**.
 
 ---
 
@@ -37,12 +37,13 @@ erDiagram
 
 ---
 
-## 2. Table Inventory (25 Tables)
+## 2. Table Inventory (26 Tables)
 
-### Shared Core, Identity & Reliability (`001`, `005`, `006`, `007`)
+### Shared Core, Identity & Reliability (`001`, `005`, `006`, `007`, `008`)
 - **`schema_migrations`**: `filename` (`TEXT PK`), `applied_at` (`TIMESTAMPTZ`).
 - **`chip_operators`** (`005`, `006`): `id` (`UUID PK`), `username` (`UNIQUE`), `password_hash` (`scrypt`), `role` (`CHECK IN ('admin', 'clinician', 'staff', 'operator')`), `active`, `created_at`, `updated_at`.
-- **`guardians`** (`001`, `006`): `id` (`UUID PK`), `abha_number` (`VARCHAR(17) UNIQUE`, `^\d{2}-\d{4}-\d{4}-\d{4}$`), `preferred_abha_address` (`UNIQUE`), `full_name`, `gender`, `date_of_birth`, `mobile_masked`, `kyc_verified`, `abha_status`, `created_by_operator_id` (`UUID FK -> chip_operators`).
+- **`guardians`** (`001`, `006`, `008`): `id` (`UUID PK`), `mobile_number` (`UNIQUE`), `mobile_verified`, `mobile_verified_at`, `chip_account_status`, `abha_linked`, `abha_linked_at`, `abha_number` (`VARCHAR(17) UNIQUE`, `^\d{2}-\d{4}-\d{4}-\d{4}$`), `preferred_abha_address` (`UNIQUE`), `full_name`, `gender`, `date_of_birth`, `mobile_masked`, `kyc_verified`, `abha_status`, `created_by_operator_id` (`UUID FK -> chip_operators`).
+- **`identity_remediation_audit`** (`008`): `id` (`UUID PK`), `table_name`, `record_id`, `issue_type`, `details` (`JSONB`), `remediated_at` (`TIMESTAMPTZ`) — auditable remediation log for clearing any misattributed guardian-to-child ABHA links.
 - **`children`** (`001`, `006`): `id` (`UUID PK`), `chip_patient_code` (`UNIQUE`), `full_name`, `date_of_birth`, `gender`, `child_abha_number` (`UNIQUE`, `NULL` until Child ABHA enabled), `created_by_operator_id` (`UUID FK -> chip_operators`).
 - **`guardian_child_links`** (`001`): `id` (`UUID PK`), `guardian_id` (`FK -> guardians`), `child_id` (`FK -> children`), `relationship`, `is_primary`, `UNIQUE(guardian_id, child_id)`.
 - **`consent_records`** (`001`): `id` (`UUID PK`), `guardian_id` (`FK`), `abdm_txn_id`, `consent_code`, `consent_version`, `integrator_classification`, `declarations_accepted` (`JSONB`).

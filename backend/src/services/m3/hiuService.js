@@ -274,8 +274,7 @@ export function createHiuService({ config, abdmFoundation, hiuRepository, record
         }
         if (
           child.guardian_abha_address &&
-          child.guardian_abha_address.toLowerCase() === patientAbhaAddress.toLowerCase() &&
-          !config.abdm.allowUnverifiedGuardianLinking
+          child.guardian_abha_address.toLowerCase() === patientAbhaAddress.toLowerCase()
         ) {
           const err = new Error(
             'Guardian ABHA Address cannot be used as the child ABHA Address in a consent request unless explicitly permitted.'

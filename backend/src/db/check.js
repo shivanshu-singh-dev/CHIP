@@ -28,7 +28,8 @@ const EXPECTED_M1_TABLES = [
   'facility_bridge_links',
   'chip_operators',
   'abdm_outbound_notifications',
-  'retention_cleanup_runs'
+  'retention_cleanup_runs',
+  'identity_remediation_audit'
 ];
 
 /**

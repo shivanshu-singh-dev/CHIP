@@ -74,7 +74,8 @@ function buildPatientEntry({ child, facility }) {
     });
   }
 
-  if (child.abha_address) {
+  const childAbhaAddress = child.child_abha_address || child.abha_address;
+  if (childAbhaAddress) {
     identifiers.push({
       type: {
         coding: [
@@ -86,7 +87,7 @@ function buildPatientEntry({ child, facility }) {
         ]
       },
       system: 'https://healthid.ndhm.gov.in',
-      value: child.abha_address
+      value: childAbhaAddress
     });
   }
 
@@ -725,15 +726,80 @@ export function buildOPConsultRecordBundle({ child, record, facility = {} }) {
   return wrapDocumentBundle({ timestamp, compositionEntry, otherEntries });
 }
 
-export function buildFhirDocumentBundle({ hiType, child, record, facility }) {
+function mapGuardianRoleCode(relationship) {
+  const rel = String(relationship || '').trim().toLowerCase();
+  if (rel === 'mother') return { code: 'MTH', display: 'mother' };
+  if (rel === 'father') return { code: 'FTH', display: 'father' };
+  if (rel === 'grandparent') return { code: 'GRPRN', display: 'grandparent' };
+  return { code: 'GUARD', display: 'guardian' };
+}
+
+export function buildRelatedPersonEntry({ guardian, patientFullUrl, relationship = null }) {
+  const fullUrl = newUrn();
+  const id = fullUrl.replace('urn:uuid:', '');
+  const role = mapGuardianRoleCode(relationship || guardian?.relationship);
+  const nameText = guardian?.full_name || guardian?.fullName || guardian?.guardian_name || 'Parent / Guardian';
+
+  return {
+    fullUrl,
+    resource: {
+      resourceType: 'RelatedPerson',
+      id,
+      active: true,
+      patient: {
+        reference: patientFullUrl
+      },
+      relationship: [
+        {
+          coding: [
+            {
+              system: 'http://terminology.hl7.org/CodeSystem/v3-RoleCode',
+              code: role.code,
+              display: role.display
+            }
+          ]
+        }
+      ],
+      name: [
+        {
+          text: nameText
+        }
+      ]
+    }
+  };
+}
+
+export function buildFhirDocumentBundle({ hiType, child, record, facility, guardian = null }) {
   if (!SUPPORTED_M2_HI_TYPES.includes(hiType)) {
     throw new Error(`Unsupported M2 HI type "${hiType}". Allowed: ${SUPPORTED_M2_HI_TYPES.join(', ')}`);
   }
+  let bundle;
   if (hiType === 'ImmunizationRecord') {
-    return buildImmunizationRecordBundle({ child, record, facility });
+    bundle = buildImmunizationRecordBundle({ child, record, facility });
+  } else if (hiType === 'WellnessRecord') {
+    bundle = buildWellnessRecordBundle({ child, record, facility });
+  } else {
+    bundle = buildOPConsultRecordBundle({ child, record, facility });
   }
-  if (hiType === 'WellnessRecord') {
-    return buildWellnessRecordBundle({ child, record, facility });
+
+  const effectiveGuardian =
+    guardian ||
+    (child?.guardian_name
+      ? { full_name: child.guardian_name, relationship: child.relationship || 'parent_guardian' }
+      : null);
+
+  if (effectiveGuardian) {
+    const patientEntry = bundle.entry?.find((e) => e?.resource?.resourceType === 'Patient');
+    if (patientEntry?.fullUrl) {
+      bundle.entry.push(
+        buildRelatedPersonEntry({
+          guardian: effectiveGuardian,
+          patientFullUrl: patientEntry.fullUrl,
+          relationship: effectiveGuardian.relationship || child?.relationship
+        })
+      );
+    }
   }
-  return buildOPConsultRecordBundle({ child, record, facility });
+
+  return bundle;
 }

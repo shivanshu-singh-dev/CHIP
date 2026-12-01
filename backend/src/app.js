@@ -10,10 +10,12 @@ import { createM1StatusRouter } from './routes/m1StatusRoutes.js';
 import { createM1EnrolRouter } from './routes/m1EnrolRoutes.js';
 import { createM1AuthRouter } from './routes/m1AuthRoutes.js';
 import { createM1ProfileRouter } from './routes/m1ProfileRoutes.js';
+import { createM1AccountRouter } from './routes/m1AccountRoutes.js';
 import { createAbdmFoundation } from './services/abdm/index.js';
 import { createM1EnrolmentService } from './services/m1/enrolmentService.js';
 import { createM1AuthService } from './services/m1/authService.js';
 import { createM1ProfileService } from './services/m1/profileService.js';
+import { createParentAccountService } from './services/m1/parentAccountService.js';
 import { createM2RecordRepository } from './services/m2/recordRepository.js';
 import { createM2RecordService } from './services/m2/recordService.js';
 import { createHipRepository } from './services/m2/hipRepository.js';
@@ -42,6 +44,7 @@ export function createApp({
   enrolmentService = null,
   authService = null,
   profileService = null,
+  parentAccountService = null,
   m2RecordService = null,
   m2HipService = null,
   m3HiuService = null,
@@ -78,6 +81,13 @@ export function createApp({
       enrolmentService: m1Enrol,
       dbPool,
       logger
+    });
+  const m1Account =
+    parentAccountService ||
+    createParentAccountService({
+      dbPool,
+      logger,
+      profileService: m1Profile
     });
   const m2RecordRepo = createM2RecordRepository(dbPool);
   const m2HipRepo = createHipRepository(dbPool);
@@ -147,10 +157,14 @@ export function createApp({
   app.use('/api/operator', authRateLimiter, createOperatorAuthRoutes({ operatorAuthService: operatorAuth, config }));
   app.use('/api', createHealthRouter({ config, dbPool }));
   app.use('/api', createM1StatusRouter({ config, abdmFoundation: foundation }));
-  app.use(['/api/m1/enrol', '/api/m1/auth', '/api/m1/profile', '/api/m1/guardians'], requireOperator);
+  app.use(
+    ['/api/m1/enrol', '/api/m1/auth', '/api/m1/profile', '/api/m1/guardians', '/api/m1/account', '/api/m1/children'],
+    requireOperator
+  );
   app.use('/api', createM1EnrolRouter({ enrolmentService: m1Enrol }));
   app.use('/api', createM1AuthRouter({ authService: m1Auth }));
   app.use('/api', createM1ProfileRouter({ profileService: m1Profile }));
+  app.use('/api', createM1AccountRouter({ parentAccountService: m1Account }));
   app.use('/api/m2', requireOperator, createM2Routes({ recordService: m2Records, hipService: m2Hip }));
   app.use('/api', createM2CallbackRoutes({ config, hipRepository: m2HipRepo, hipService: m2Hip, fetchImpl }));
   // Separate M3 HIU Data Push Receiver (external HIPs push here without operator cookie)

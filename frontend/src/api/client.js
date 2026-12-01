@@ -104,11 +104,12 @@ export function resendLoginOtp(authSessionId) {
   });
 }
 
-export function syncAbhaProfile({ authSessionId = null, enrolmentId = null }) {
-  const qs = authSessionId
-    ? `authSessionId=${encodeURIComponent(authSessionId)}`
-    : `enrolmentId=${encodeURIComponent(enrolmentId)}`;
-  return requestJson(`/api/m1/profile/abha?${qs}`);
+export function syncAbhaProfile({ authSessionId = null, enrolmentId = null, guardianId = null }) {
+  const params = new URLSearchParams();
+  if (authSessionId) params.set('authSessionId', authSessionId);
+  if (enrolmentId) params.set('enrolmentId', enrolmentId);
+  if (guardianId) params.set('guardianId', guardianId);
+  return requestJson(`/api/m1/profile/abha?${params.toString()}`);
 }
 
 export function getGuardianSummary(guardianId) {
@@ -117,6 +118,94 @@ export function getGuardianSummary(guardianId) {
 
 export function registerChildForGuardian(guardianId, payload) {
   return requestJson(`/api/m1/guardians/${encodeURIComponent(guardianId)}/children`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function requestAccountRegisterOtp(payload) {
+  return requestJson('/api/m1/account/register/request-otp', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function verifyAccountRegisterOtp(payload) {
+  return requestJson('/api/m1/account/register/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function requestAccountLoginOtp(payload) {
+  return requestJson('/api/m1/account/login/request-otp', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function verifyAccountLoginOtp(payload) {
+  return requestJson('/api/m1/account/login/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function requestAccountRecoverOtp(payload) {
+  return requestJson('/api/m1/account/recover/request-otp', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function verifyAccountRecoverOtp(payload) {
+  return requestJson('/api/m1/account/recover/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function linkParentAbha(payload) {
+  return requestJson('/api/m1/account/link-abha', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function registerChild(payload) {
+  return requestJson('/api/m1/children', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function getChildProfile(childId) {
+  return requestJson(`/api/m1/children/${encodeURIComponent(childId)}`);
+}
+
+export function associateGuardianToChild(childId, payload) {
+  return requestJson(`/api/m1/children/${encodeURIComponent(childId)}/guardians`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function enrolChildAbha(childId, payload) {
+  return requestJson(`/api/m1/children/${encodeURIComponent(childId)}/abha/enrol`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function linkVerifiedChildAbha(childId, payload) {
+  return requestJson(`/api/m1/children/${encodeURIComponent(childId)}/abha/link-verified`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function syncChildrenFromParentAbha(guardianId, payload) {
+  return requestJson(`/api/m1/guardians/${encodeURIComponent(guardianId)}/children/sync-abha`, {
     method: 'POST',
     body: JSON.stringify(payload)
   });

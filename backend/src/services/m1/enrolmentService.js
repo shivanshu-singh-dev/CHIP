@@ -258,7 +258,7 @@ export function createM1EnrolmentService({
     return sessionStore.toPublicSummary(session);
   }
 
-  async function verifyAadhaarOtpAndEnrol({ enrolmentId, otp, mobile = null }) {
+  async function verifyAadhaarOtpAndEnrol({ enrolmentId, otp, mobile = null, guardianId = null }) {
     const session = sessionStore.getSession(enrolmentId);
     if (!session) {
       throw new AbdmApiError({
@@ -316,8 +316,12 @@ export function createM1EnrolmentService({
 
     const guardian = await guardianRepo.upsertGuardianFromAbhaProfile({
       profile,
-      consentRecordId: session.consentRecordId
+      consentRecordId: session.consentRecordId,
+      guardianId: guardianId || null
     });
+
+    // Clear transient encrypted Aadhaar from server memory once enrolment verification succeeds
+    session.encryptedAadhaar = null;
 
     const isNew = Boolean(response.data?.isNew);
     sessionStore.completeEnrolment(session, {

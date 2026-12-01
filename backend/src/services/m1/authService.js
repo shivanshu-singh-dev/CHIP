@@ -115,8 +115,13 @@ export function createM1AuthService({
     const primaryAccount = accounts[0] || null;
     let guardian = null;
     if (primaryAccount?.ABHANumber) {
-      guardian = await guardianRepo.upsertGuardianFromAbhaProfile({ profile: primaryAccount });
+      guardian = await guardianRepo.upsertGuardianFromAbhaProfile({
+        profile: primaryAccount,
+        guardianId: session.guardianId || null
+      });
     }
+    // Clear transient encrypted loginId (Aadhaar) from server memory after verification
+    session.encryptedLoginId = null;
 
     userSessionStore.setAuthenticatedTokens(session, {
       token: data.token,

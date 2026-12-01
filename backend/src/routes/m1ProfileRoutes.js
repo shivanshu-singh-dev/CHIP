@@ -20,7 +20,8 @@ export function createM1ProfileRouter({ profileService }) {
       const result = await profileService.fetchAndSyncAbhaProfile(
         {
           authSessionId: req.query.authSessionId || null,
-          enrolmentId: req.query.enrolmentId || null
+          enrolmentId: req.query.enrolmentId || null,
+          guardianId: req.query.guardianId || null
         },
         req.operatorSession || null
       );
@@ -52,6 +53,90 @@ export function createM1ProfileRouter({ profileService }) {
         req.operatorSession || null
       );
       return res.status(result.created ? 201 : 200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.post('/m1/children', async (req, res, next) => {
+    try {
+      const result = await profileService.registerChild(
+        req.body || {},
+        req.operatorSession || null
+      );
+      return res.status(201).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.get('/m1/children/:childId', requireUuidParam('childId'), async (req, res, next) => {
+    try {
+      const result = await profileService.getChildProfile(
+        { childId: req.params.childId },
+        req.operatorSession || null
+      );
+      return res.status(200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.post('/m1/children/:childId/guardians', requireUuidParam('childId'), async (req, res, next) => {
+    try {
+      const result = await profileService.associateGuardianToChild(
+        {
+          childId: req.params.childId,
+          ...(req.body || {})
+        },
+        req.operatorSession || null
+      );
+      return res.status(200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.post('/m1/children/:childId/abha/enrol', requireUuidParam('childId'), async (req, res, next) => {
+    try {
+      const result = await profileService.enrolChildAbha(
+        {
+          childId: req.params.childId,
+          ...(req.body || {})
+        },
+        req.operatorSession || null
+      );
+      return res.status(201).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.post('/m1/children/:childId/abha/link-verified', requireUuidParam('childId'), async (req, res, next) => {
+    try {
+      const result = await profileService.linkVerifiedChildAbha(
+        {
+          childId: req.params.childId,
+          ...(req.body || {})
+        },
+        req.operatorSession || null
+      );
+      return res.status(200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, next);
+    }
+  });
+
+  router.post('/m1/guardians/:guardianId/children/sync-abha', requireUuidParam('guardianId'), async (req, res, next) => {
+    try {
+      const result = await profileService.syncChildrenFromParentAbha(
+        {
+          guardianId: req.params.guardianId,
+          ...(req.body || {})
+        },
+        req.operatorSession || null
+      );
+      return res.status(200).json(result);
     } catch (err) {
       return handleRouteError(res, err, next);
     }

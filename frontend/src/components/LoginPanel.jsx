@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { AlertBanner, StatusBadge } from './ui/Primitives.jsx';
 
 export default function LoginPanel({ api, onAuthenticated }) {
-  const [method, setMethod] = useState('aadhaar');
+  const [method, setMethod] = useState('chip_login');
+  const [fullName, setFullName] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [otp, setOtp] = useState('');
   const [authSession, setAuthSession] = useState(null);
@@ -19,6 +20,7 @@ export default function LoginPanel({ api, onAuthenticated }) {
 
   function switchMethod(nextMethod) {
     setMethod(nextMethod);
+    setFullName('');
     setIdentifier('');
     setOtp('');
     setAuthSession(null);
@@ -33,7 +35,20 @@ export default function LoginPanel({ api, onAuthenticated }) {
     setStatusMessage('');
     setTxStatus('pending');
 
-    const res = await api.requestLoginOtp(method, identifier.trim());
+    let res;
+    if (method === 'chip_register') {
+      res = await api.requestAccountRegisterOtp({
+        fullName: fullName.trim(),
+        mobile: identifier.trim()
+      });
+    } else if (method === 'chip_login') {
+      res = await api.requestAccountLoginOtp({
+        mobile: identifier.trim()
+      });
+    } else {
+      res = await api.requestLoginOtp(method, identifier.trim());
+    }
+
     setIdentifier('');
     if (!res.ok) {
       setTxStatus('failed');
@@ -41,10 +56,14 @@ export default function LoginPanel({ api, onAuthenticated }) {
       return;
     }
 
-    setAuthSession(res.body);
+    setAuthSession({
+      ...res.body,
+      step: res.body?.step || 'otp_sent',
+      isChipAccount: method === 'chip_register' || method === 'chip_login'
+    });
     setCooldown(res.body?.resendCooldownSeconds || 60);
     setTxStatus('success');
-    setStatusMessage(res.body?.maskedMessage || 'Verification code sent.');
+    setStatusMessage(res.body?.message || res.body?.maskedMessage || 'Verification code sent.');
   }
 
   async function handleResend() {
@@ -65,11 +84,32 @@ export default function LoginPanel({ api, onAuthenticated }) {
 
   async function handleVerifyOtp(e) {
     e.preventDefault();
-    if (!authSession?.authSessionId) return;
     setErrorMessage('');
     setStatusMessage('');
     setTxStatus('pending');
 
+    if (method === 'chip_register' || method === 'chip_login') {
+      if (!authSession?.challengeId) return;
+      const fn =
+        method === 'chip_register' ? api.verifyAccountRegisterOtp : api.verifyAccountLoginOtp;
+      const res = await fn({ challengeId: authSession.challengeId, otp: otp.trim() });
+      setOtp('');
+      if (!res.ok) {
+        setTxStatus('failed');
+        setErrorMessage(res.body?.error || 'Verification failed.');
+        return;
+      }
+      setAuthSession({ ...res.body, step: 'authenticated' });
+      setTxStatus('success');
+      setStatusMessage(res.body?.message || 'Parent account verified.');
+      onAuthenticated?.({
+        accountSessionId: res.body.accountSessionId,
+        guardian: res.body.guardian
+      });
+      return;
+    }
+
+    if (!authSession?.authSessionId) return;
     const res = await api.verifyLoginOtp(method, authSession.authSessionId, otp.trim());
     setOtp('');
     if (!res.ok) {
@@ -81,16 +121,17 @@ export default function LoginPanel({ api, onAuthenticated }) {
     setAuthSession(res.body);
     setTxStatus('success');
     if (res.body.step === 'select_account') {
-      setStatusMessage('Verification code confirmed. Select the guardian profile to continue.');
+      setStatusMessage('Verification code confirmed. Select the parent profile to continue.');
       return;
     }
 
-    setStatusMessage('Guardian identity verified.');
+    setStatusMessage('Parent ABHA identity verified.');
     onAuthenticated?.({
       authSessionId: res.body.authSessionId,
       guardian: {
         id: res.body.guardianId,
-        kycVerified: true
+        kycVerified: true,
+        abhaLinked: true
       }
     });
   }
@@ -140,9 +181,9 @@ export default function LoginPanel({ api, onAuthenticated }) {
     <section className="card">
       <div className="card-header">
         <div className="card-title-group">
-          <h2>Verify Existing Guardian Identity</h2>
+          <h2>Parent Sign In &amp; Identity Verification</h2>
           <p className="card-description">
-            Verify an existing parent or guardian ABHA identity using Aadhaar or Mobile OTP.
+            Sign in or register a parent CHIP account with a mobile number and OTP, or verify an existing parent ABHA separately.
           </p>
         </div>
         <StatusBadge tone={badgeTone} label={badgeLabel} />
@@ -151,17 +192,31 @@ export default function LoginPanel({ api, onAuthenticated }) {
       <div className="subtabs" role="tablist" aria-label="Verification method">
         <button
           type="button"
-          className={`subtab ${method === 'aadhaar' ? 'active' : ''}`}
-          onClick={() => switchMethod('aadhaar')}
+          className={`subtab ${method === 'chip_login' ? 'active' : ''}`}
+          onClick={() => switchMethod('chip_login')}
         >
-          Aadhaar Verification
+          Mobile Sign In
+        </button>
+        <button
+          type="button"
+          className={`subtab ${method === 'chip_register' ? 'active' : ''}`}
+          onClick={() => switchMethod('chip_register')}
+        >
+          Register Parent Account
         </button>
         <button
           type="button"
           className={`subtab ${method === 'mobile' ? 'active' : ''}`}
           onClick={() => switchMethod('mobile')}
         >
-          Mobile Verification
+          Existing ABHA (Mobile)
+        </button>
+        <button
+          type="button"
+          className={`subtab ${method === 'aadhaar' ? 'active' : ''}`}
+          onClick={() => switchMethod('aadhaar')}
+        >
+          Existing ABHA (Aadhaar)
         </button>
       </div>
 
@@ -171,6 +226,20 @@ export default function LoginPanel({ api, onAuthenticated }) {
 
         {!authSession ? (
           <form onSubmit={handleSendOtp} className="stack" autoComplete="off">
+            {method === 'chip_register' ? (
+              <label className="field">
+                <span className="field-label">
+                  Parent / Guardian Full Name <span className="field-required">*</span>
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Full legal name"
+                />
+              </label>
+            ) : null}
             <label className="field">
               <span className="field-label">
                 {method === 'aadhaar' ? 'Aadhaar Number (12 digits)' : 'Registered Mobile Number (10 digits)'}

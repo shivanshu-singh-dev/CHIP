@@ -347,12 +347,12 @@ describe('CHIP Clinical Platform UI', () => {
     });
     expect(screen.getByText('Aarav Rao')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Details' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('ABHA Linkage StatusActive');
+    expect(screen.getByRole('dialog')).toHaveTextContent('ABHA Linkage StatusChild ABHA Linked');
     expect(screen.getByRole('dialog')).toHaveTextContent('BCG Childhood Immunisation');
     assertNoIdsOrTechDetailsLeak(document.body.textContent);
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
-    fireEvent.click(within(screen.getByRole('tablist')).getByRole('button', { name: /Register ABHA Identity/i }));
+    fireEvent.click(within(screen.getByRole('tablist')).getByRole('button', { name: /Create Parent ABHA/i }));
     await waitFor(() => {
       expect(screen.getByText('Sample verbatim terms')).toBeInTheDocument();
     });
@@ -437,5 +437,92 @@ describe('CHIP Clinical Platform UI', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('Unable to reach CHIP backend service.');
     });
+  });
+
+  test('supports parent mobile sign-in without Aadhaar and independent child registration without leaking IDs', async () => {
+    const api = createMockApi({
+      requestAccountLoginOtp: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          challengeId: 'ch-1',
+          mobileMasked: '******4321',
+          expiresInSeconds: 300,
+          message: 'Login verification code sent to ******4321.'
+        }
+      })),
+      verifyAccountLoginOtp: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          accountSessionId: 'acc-1',
+          guardian: {
+            id: 'g-1',
+            fullName: 'Meera Rao',
+            mobileMasked: '******4321',
+            mobileVerified: true,
+            abhaLinked: false
+          },
+          children: []
+        }
+      })),
+      getGuardianSummary: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          guardian: {
+            id: 'g-1',
+            fullName: 'Meera Rao',
+            mobileMasked: '******4321',
+            mobileVerified: true,
+            abhaLinked: false
+          },
+          children: []
+        }
+      })),
+      registerChildForGuardian: vi.fn(async () => ({
+        ok: true,
+        status: 201,
+        body: {
+          created: true,
+          child: {
+            id: 'c-new',
+            fullName: 'Riya Rao',
+            dateOfBirth: '2024-02-10',
+            gender: 'F',
+            relationship: 'mother',
+            abhaStatus: 'not_linked',
+            abhaVerified: false
+          }
+        }
+      }))
+    });
+
+    render(<App api={api} />);
+    await waitFor(() => expect(screen.getByLabelText('Primary navigation')).toBeInTheDocument());
+
+    fireEvent.click(within(screen.getByLabelText('Primary navigation')).getByRole('button', { name: 'Patients & Identity' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Patients & Identity' })).toBeInTheDocument());
+
+    fireEvent.click(within(screen.getByRole('tablist')).getByRole('button', { name: /Parent Sign In/i }));
+    const mobileInput = screen.getByPlaceholderText('10-digit mobile number');
+    fireEvent.change(mobileInput, { target: { value: '9876543210' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Verification Code' }));
+
+    await waitFor(() => expect(screen.getByPlaceholderText('Enter 6-digit OTP')).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText('Enter 6-digit OTP'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Verification Code' }));
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: /Parent Account & Dependent Child Patients/i })).toBeInTheDocument());
+    expect(screen.getByText('Not Linked Yet')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Full legal name'), { target: { value: 'Riya Rao' } });
+    const dobInput = document.querySelector('input[type="date"]');
+    fireEvent.change(dobInput, { target: { value: '2024-02-10' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add Child to Parent Account/i }));
+
+    await waitFor(() => expect(screen.getByText('Riya Rao')).toBeInTheDocument());
+    expect(screen.getByText('ABHA Not Linked')).toBeInTheDocument();
+    assertNoIdsOrTechDetailsLeak(document.body.textContent);
   });
 });

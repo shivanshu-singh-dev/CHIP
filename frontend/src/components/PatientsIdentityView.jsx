@@ -68,9 +68,13 @@ export default function PatientsIdentityView({ api, activeSession, onGuardianSes
     : [];
 
   function getAbhaLinkStatus(patient) {
-    if (patient.child_abha_number) return { tone: 'success', label: 'Active' };
-    if (patient.guardian_name || patient.guardian_id) return { tone: 'success', label: 'Guardian Linked' };
-    return { tone: 'neutral', label: 'Not Linked' };
+    if (patient.abha_verified || patient.child_abha_number) {
+      return { tone: 'success', label: 'Child ABHA Linked' };
+    }
+    if (patient.abha_status === 'unavailable') {
+      return { tone: 'neutral', label: 'ABHA Unavailable' };
+    }
+    return { tone: 'neutral', label: 'ABHA Not Linked' };
   }
 
   return (
@@ -84,9 +88,9 @@ export default function PatientsIdentityView({ api, activeSession, onGuardianSes
               <Icon name="refresh" size={15} />
               <span>Refresh List</span>
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => setSubTab('register')}>
+            <button type="button" className="btn btn-primary" onClick={() => setSubTab('guardian')}>
               <Icon name="plus" size={15} />
-              <span>Register ABHA Identity</span>
+              <span>Add Child Patient</span>
             </button>
           </div>
         }
@@ -105,21 +109,21 @@ export default function PatientsIdentityView({ api, activeSession, onGuardianSes
           className={`subtab ${subTab === 'guardian' ? 'active' : ''}`}
           onClick={() => setSubTab('guardian')}
         >
-          Guardian &amp; Link Child
+          Parent Account &amp; Children
         </button>
         <button
           type="button"
           className={`subtab ${subTab === 'verify' ? 'active' : ''}`}
           onClick={() => setSubTab('verify')}
         >
-          Verify Identity / Sign In
+          Parent Sign In / Verify ABHA
         </button>
         <button
           type="button"
           className={`subtab ${subTab === 'register' ? 'active' : ''}`}
           onClick={() => setSubTab('register')}
         >
-          Register ABHA Identity
+          Create Parent ABHA
         </button>
       </div>
 
