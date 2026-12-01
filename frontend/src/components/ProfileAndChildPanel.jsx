@@ -66,23 +66,21 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
 
   async function handleRegisterChild(e) {
     e.preventDefault();
+    if (!guardian?.id) {
+      setTxStatus('failed');
+      setErrorMessage('Please sign in or register a parent or guardian account before registering a child patient.');
+      return;
+    }
     setErrorMessage('');
     setStatusMessage('');
     setTxStatus('pending');
 
-    const res = guardian?.id
-      ? await api.registerChildForGuardian(guardian.id, {
-          fullName: childName.trim(),
-          dateOfBirth: childDob,
-          gender: childGender,
-          relationship
-        })
-      : await api.registerChild({
-          fullName: childName.trim(),
-          dateOfBirth: childDob,
-          gender: childGender,
-          relationship
-        });
+    const res = await api.registerChildForGuardian(guardian.id, {
+      fullName: childName.trim(),
+      dateOfBirth: childDob,
+      gender: childGender,
+      relationship
+    });
 
     if (!res.ok) {
       setTxStatus('failed');
@@ -155,131 +153,135 @@ export default function ProfileAndChildPanel({ api, activeSession, onChildLinked
         {errorMessage ? <AlertBanner tone="danger">{errorMessage}</AlertBanner> : null}
         {statusMessage ? <AlertBanner tone="success">{statusMessage}</AlertBanner> : null}
 
-        {guardian ? (
-          <div className="kv-grid">
-            <div className="kv-item">
-              <span className="kv-label">Parent / Guardian Name</span>
-              <span className="kv-val">{guardian.fullName || 'Parent Account'}</span>
-            </div>
-            <div className="kv-item">
-              <span className="kv-label">Parent Account Status</span>
-              <span className="kv-val">{guardian.mobileVerified ? 'Mobile Verified' : 'Active'}</span>
-            </div>
-            <div className="kv-item">
-              <span className="kv-label">Parent&apos;s Own ABHA</span>
-              <span className="kv-val">{guardian.abhaLinked || guardian.kycVerified ? 'Linked to Parent' : 'Not Linked Yet'}</span>
-            </div>
-          </div>
+        {!guardian?.id ? (
+          <EmptyState
+            icon="patients"
+            title="Parent or guardian account required"
+            description="Sign in or register a parent or guardian account under Parent Sign In / Verify ABHA first, then register and manage dependent child patients."
+          />
         ) : (
-          <AlertBanner tone="info">
-            You can register a child patient directly in CHIP, or sign in with a parent mobile account first to manage multiple children under one family account.
-          </AlertBanner>
-        )}
-
-        {activeSession?.authSessionId || activeSession?.enrolmentId ? (
-          <div className="button-row">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleSyncProfile}>
-              <Icon name="refresh" size={14} />
-              <span>Refresh Parent Identity Details</span>
-            </button>
-          </div>
-        ) : null}
-
-        <form onSubmit={handleRegisterChild} className="stack">
-          <h3>Register Child Patient</h3>
-          <div className="form-grid">
-            <label className="field">
-              <span className="field-label">
-                Child Full Name <span className="field-required">*</span>
-              </span>
-              <input
-                type="text"
-                required
-                value={childName}
-                onChange={(e) => setChildName(e.target.value)}
-                placeholder="Full legal name"
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">
-                Date of Birth <span className="field-required">*</span>
-              </span>
-              <input
-                type="date"
-                required
-                value={childDob}
-                onChange={(e) => setChildDob(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">Gender</span>
-              <select value={childGender} onChange={(e) => setChildGender(e.target.value)}>
-                <option value="M">Male</option>
-                <option value="F">Female</option>
-                <option value="O">Other</option>
-              </select>
-            </label>
-            <label className="field">
-              <span className="field-label">Guardian Relationship</span>
-              <select value={relationship} onChange={(e) => setRelationship(e.target.value)}>
-                <option value="parent_guardian">Parent / Guardian</option>
-                <option value="mother">Mother</option>
-                <option value="father">Father</option>
-                <option value="legal_guardian">Legal Guardian</option>
-              </select>
-            </label>
-          </div>
-          <div className="button-row">
-            <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending'}>
-              <Icon name="plus" size={16} />
-              <span>{guardian?.id ? 'Add Child to Parent Account' : 'Register Child Patient'}</span>
-            </button>
-          </div>
-        </form>
-
-        <div>
-          <h3>Dependent Children ({children.length})</h3>
-          {children.length === 0 ? (
-            <p className="muted">No child patients registered under this view yet.</p>
-          ) : (
-            <div className="entity-list">
-              {children.map((c) => {
-                const childAbhaBadge =
-                  c.abhaVerified || c.childAbhaNumber
-                    ? { tone: 'success', label: 'Child ABHA Linked' }
-                    : c.abhaStatus === 'unavailable'
-                      ? { tone: 'neutral', label: 'ABHA Unavailable' }
-                      : { tone: 'neutral', label: 'ABHA Not Linked' };
-                return (
-                  <div key={c.id} className="entity-row">
-                    <div>
-                      <strong>{c.fullName}</strong>
-                      <div className="muted">
-                        DOB: {String(c.dateOfBirth).slice(0, 10)} &middot;{' '}
-                        {GENDER_LABELS[c.gender] || c.gender} &middot;{' '}
-                        {RELATIONSHIP_LABELS[c.relationship] || c.relationship || 'Parent / Guardian'}
-                      </div>
-                    </div>
-                    <div className="button-row">
-                      <StatusBadge tone="success" label="Registered in CHIP" />
-                      <StatusBadge tone={childAbhaBadge.tone} label={childAbhaBadge.label} />
-                      {!c.abhaVerified && !c.childAbhaNumber && api.enrolChildAbha ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleRequestChildAbha(c)}
-                          disabled={txStatus === 'pending'}
-                        >
-                          Check Child ABHA
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
+          <>
+            <div className="kv-grid">
+              <div className="kv-item">
+                <span className="kv-label">Parent / Guardian Name</span>
+                <span className="kv-val">{guardian.fullName || 'Parent Account'}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Parent Account Status</span>
+                <span className="kv-val">{guardian.mobileVerified ? 'Mobile Verified' : 'Active'}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Parent&apos;s Own ABHA</span>
+                <span className="kv-val">{guardian.abhaLinked || guardian.kycVerified ? 'Linked to Parent' : 'Not Linked Yet'}</span>
+              </div>
             </div>
-          )}
-        </div>
+
+            {activeSession?.authSessionId || activeSession?.enrolmentId ? (
+              <div className="button-row">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleSyncProfile}>
+                  <Icon name="refresh" size={14} />
+                  <span>Refresh Parent Identity Details</span>
+                </button>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleRegisterChild} className="stack">
+              <h3>Add Child to Parent Account</h3>
+              <div className="form-grid">
+                <label className="field">
+                  <span className="field-label">
+                    Child Full Name <span className="field-required">*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={childName}
+                    onChange={(e) => setChildName(e.target.value)}
+                    placeholder="Full legal name"
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">
+                    Date of Birth <span className="field-required">*</span>
+                  </span>
+                  <input
+                    type="date"
+                    required
+                    value={childDob}
+                    onChange={(e) => setChildDob(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Gender</span>
+                  <select value={childGender} onChange={(e) => setChildGender(e.target.value)}>
+                    <option value="M">Male</option>
+                    <option value="F">Female</option>
+                    <option value="O">Other</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Guardian Relationship</span>
+                  <select value={relationship} onChange={(e) => setRelationship(e.target.value)}>
+                    <option value="parent_guardian">Parent / Guardian</option>
+                    <option value="mother">Mother</option>
+                    <option value="father">Father</option>
+                    <option value="legal_guardian">Legal Guardian</option>
+                  </select>
+                </label>
+              </div>
+              <div className="button-row">
+                <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending'}>
+                  <Icon name="plus" size={16} />
+                  <span>Add Child to Parent Account</span>
+                </button>
+              </div>
+            </form>
+
+            <div>
+              <h3>Dependent Children ({children.length})</h3>
+              {children.length === 0 ? (
+                <p className="muted">No child patients registered under this parent account yet.</p>
+              ) : (
+                <div className="entity-list">
+                  {children.map((c) => {
+                    const childAbhaBadge =
+                      c.abhaVerified || c.childAbhaNumber
+                        ? { tone: 'success', label: 'Child ABHA Linked' }
+                        : c.abhaStatus === 'unavailable'
+                          ? { tone: 'neutral', label: 'ABHA Unavailable' }
+                          : { tone: 'neutral', label: 'ABHA Not Linked' };
+                    return (
+                      <div key={c.id} className="entity-row">
+                        <div>
+                          <strong>{c.fullName}</strong>
+                          <div className="muted">
+                            DOB: {String(c.dateOfBirth).slice(0, 10)} &middot;{' '}
+                            {GENDER_LABELS[c.gender] || c.gender} &middot;{' '}
+                            {RELATIONSHIP_LABELS[c.relationship] || c.relationship || 'Parent / Guardian'}
+                          </div>
+                        </div>
+                        <div className="button-row">
+                          <StatusBadge tone="success" label="Registered in CHIP" />
+                          <StatusBadge tone={childAbhaBadge.tone} label={childAbhaBadge.label} />
+                          {!c.abhaVerified && !c.childAbhaNumber && api.enrolChildAbha ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleRequestChildAbha(c)}
+                              disabled={txStatus === 'pending'}
+                            >
+                              Check Child ABHA
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </section>
   );

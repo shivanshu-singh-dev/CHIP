@@ -231,6 +231,18 @@ test('Edit 1: Child ABHA eligibility enforcement, no guardian substitution, and 
     enrolmentService: enrolSvc
   });
 
+  // Registering a child without a parent/guardian must be rejected
+  await assert.rejects(
+    () =>
+      profileSvc.registerChild({
+        guardianId: null,
+        fullName: 'Unlinked Child',
+        dateOfBirth: '2023-01-01',
+        gender: 'M'
+      }),
+    (err) => err.abdmCode === 'CHIP-GUARDIAN-REQUIRED' && err.httpStatus === 400
+  );
+
   // Private integrator cannot call child ABHA creation
   await assert.rejects(
     () => profileSvc.enrolChildAbha({ childId: crypto.randomUUID(), parentConsent: true }),

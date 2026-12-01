@@ -310,6 +310,14 @@ export function createM1ProfileService({
     },
     actor = null
   ) {
+    if (!guardianId) {
+      throw new AbdmApiError({
+        message: 'A parent or guardian account is required to register a child patient.',
+        httpStatus: 400,
+        abdmCode: 'CHIP-GUARDIAN-REQUIRED',
+        abdmMessage: 'A parent or guardian account is required to register a child patient.'
+      });
+    }
     const clean = validateChildInputs({ fullName, dateOfBirth, gender });
     const result = await guardianRepo.registerChildIndependent({
       guardianId: guardianId || null,

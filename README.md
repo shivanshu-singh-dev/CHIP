@@ -103,7 +103,7 @@ CHIP/
 
 1. **Clone the repository and install dependencies:**
    ```bash
-   git clone <repository-url>
+   git clone https://github.com/shivanshu-singh-dev/CHIP
    cd CHIP
    npm install
    ```
