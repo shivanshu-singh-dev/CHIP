@@ -405,9 +405,105 @@ export function buildOpenApiSpec() {
       '/api/m1/guardians/{guardianId}/children': {
         post: {
           tags: ['M1 Profile & Child Link'],
-          summary: 'Register or link an internal child record to a verified guardian (keeps child_abha_number NULL)',
+          summary: 'Register or link a child patient record to a parent/guardian account (never copies guardian ABHA)',
           parameters: [{ name: 'guardianId', in: 'path', required: true, schema: { type: 'string' } }],
           responses: { 201: { description: 'Child created and linked' }, 200: { description: 'Existing child linked' } }
+        }
+      },
+      '/api/m1/guardians/{guardianId}/children/sync-abha': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Sync child ABHA accounts from parent ABHA (requires NHA government + BENEFIT_NAME eligibility)',
+          parameters: [{ name: 'guardianId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Matched children synced' }, 403: { description: 'Unavailable under current integrator eligibility' } }
+        }
+      },
+      '/api/m1/account/register/request-otp': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Request mobile OTP to register a Parent/Guardian CHIP account (no Aadhaar required)',
+          responses: { 200: { description: 'Verification challenge created' }, 400: { description: 'Missing or invalid mobile/name' } }
+        }
+      },
+      '/api/m1/account/register/verify': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Verify mobile OTP and activate Parent/Guardian CHIP account',
+          responses: { 201: { description: 'Parent CHIP account registered' }, 400: { description: 'Invalid OTP' } }
+        }
+      },
+      '/api/m1/account/login/request-otp': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Request mobile OTP to sign in to a registered Parent CHIP account',
+          responses: { 200: { description: 'Login OTP challenge created' }, 404: { description: 'Account not found' } }
+        }
+      },
+      '/api/m1/account/login/verify': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Verify mobile OTP and sign in to Parent CHIP account',
+          responses: { 200: { description: 'Authenticated parent session' } }
+        }
+      },
+      '/api/m1/account/recover/request-otp': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Request mobile OTP for Parent CHIP account recovery',
+          responses: { 200: { description: 'Recovery OTP challenge created' } }
+        }
+      },
+      '/api/m1/account/recover/verify': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Verify mobile OTP and recover Parent CHIP account',
+          responses: { 200: { description: 'Account recovered' } }
+        }
+      },
+      '/api/m1/account/link-abha': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Link an authenticated parent ABHA profile to an existing Parent CHIP account',
+          responses: { 200: { description: 'Parent ABHA linked' }, 409: { description: 'ABHA already linked to another guardian' } }
+        }
+      },
+      '/api/m1/children': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Register an independent child patient profile in CHIP (no ABHA required)',
+          responses: { 201: { description: 'Child patient registered' } }
+        }
+      },
+      '/api/m1/children/{childId}': {
+        get: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Get child patient profile and authorised guardians',
+          parameters: [{ name: 'childId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Child profile and guardians' }, 404: { description: 'Child not found' } }
+        }
+      },
+      '/api/m1/children/{childId}/guardians': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Associate an additional authorised guardian/nominee with a child',
+          parameters: [{ name: 'childId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Guardian linked' } }
+        }
+      },
+      '/api/m1/children/{childId}/abha/enrol': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Attempt Child ABHA enrolment (403 CHIP-CHILD-ABHA-UNAVAILABLE unless NHA government + BENEFIT_NAME eligible)',
+          parameters: [{ name: 'childId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 201: { description: 'Child ABHA created' }, 403: { description: 'Unavailable under current eligibility' } }
+        }
+      },
+      '/api/m1/children/{childId}/abha/link-verified': {
+        post: {
+          tags: ['M1 Profile & Child Link'],
+          summary: 'Link an existing child ABHA only after official ABDM X-token verification',
+          parameters: [{ name: 'childId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Verified child ABHA linked' }, 400: { description: 'Verification required or guardian ABHA mismatch' } }
         }
       },
       '/api/m2/readiness': {
@@ -625,8 +721,12 @@ export function buildOpenApiSpec() {
       '/api/m3/retention/cleanup': {
         post: {
           tags: ['M3 HIU Consent & Data Flow'],
-          summary: 'Erase expired received FHIR bundles and ephemeral keys past dataEraseAt',
-          responses: { 200: { description: 'Retention cleanup summary' } }
+          summary: 'Admin only: erase expired received FHIR bundles and ephemeral keys past dataEraseAt',
+          security: [{ cookieAuth: [] }, { bearerAuth: [] }],
+          responses: {
+            200: { description: 'Retention cleanup summary' },
+            403: { description: 'Forbidden: admin role required' }
+          }
         }
       },
       '/api/v3/hiu/consent/request/on-init': {
@@ -829,15 +929,19 @@ export function buildOpenApiSpec() {
       '/api/m4/hfr/professional-links': {
         post: {
           tags: ['M4 HPR & HFR Registries'],
-          summary: 'Associate a registered HPR professional with a registered HFR facility',
-          responses: { 201: { description: 'Workplace association created' } }
+          summary: 'Associate a registered HPR professional with a registered HFR facility locally in CHIP',
+          responses: { 201: { description: 'Local workplace association created' } }
         }
       },
       '/api/m4/hfr/bridge-links': {
         post: {
           tags: ['M4 HPR & HFR Registries'],
-          summary: 'Link a submitted Facility ID (IN...) to HIP/HIU Bridges (/v1/bridges/MutipleHRPAddUpdateServices)',
-          responses: { 200: { description: 'Bridge services linked' } }
+          summary: 'Admin only: link a submitted Facility ID (IN...) to HIP/HIU Bridges (/v1/bridges/MutipleHRPAddUpdateServices)',
+          security: [{ cookieAuth: [] }, { bearerAuth: [] }],
+          responses: {
+            200: { description: 'Bridge services linked' },
+            403: { description: 'Forbidden: admin role required' }
+          }
         }
       }
     }

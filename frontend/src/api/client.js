@@ -58,12 +58,6 @@ export function verifyEnrolAadhaarOtp(payload) {
   });
 }
 
-export function getAbhaAddressSuggestions(enrolmentId) {
-  return requestJson(
-    `/api/m1/enrol/abha-address/suggestions?enrolmentId=${encodeURIComponent(enrolmentId)}`
-  );
-}
-
 export function claimPreferredAbhaAddress(payload) {
   return requestJson('/api/m1/enrol/abha-address', {
     method: 'POST',
@@ -298,10 +292,6 @@ export function getM3ReceivedRecordById(id) {
   return requestJson(`/api/m3/received-records/${encodeURIComponent(id)}`);
 }
 
-export function runM3RetentionCleanup() {
-  return requestJson('/api/m3/retention/cleanup', { method: 'POST' });
-}
-
 export function retryM3Notification(transactionId) {
   return requestJson(`/api/m3/notifications/${encodeURIComponent(transactionId)}/retry`, { method: 'POST' });
 }
@@ -351,13 +341,6 @@ export function lookupM4Professional({ hprId, mobile }) {
 
 export function searchM4Facilities(payload) {
   return requestJson('/api/m4/hfr/search', {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  });
-}
-
-export function linkM4FacilityBridges(payload) {
-  return requestJson('/api/m4/hfr/bridge-links', {
     method: 'POST',
     body: JSON.stringify(payload)
   });

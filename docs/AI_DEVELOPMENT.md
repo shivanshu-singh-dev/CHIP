@@ -7,7 +7,7 @@ This document records the verifiable AI tools, official documentation connection
 ## 1. AI Tools & Authoritative Documentation Sources
 
 - **AI Coding Environment:** Antigravity IDE / agentic workflow used to inspect existing source code, reconcile ABDM API contracts, implement Priority 1 security/reliability fixes, sanitize the React clinical UI, extend internal FHIR validation, update documentation, and verify automated tests.
-- **Official ABDM Docs MCP Server (`abdm-docs`):** Connected to `https://docs.abdm.gov.in/mcp` (`catalogue_version: 2026.09.16`) via workspace MCP config (`.agents/mcp_config.json`) to verify exact HTTP paths, headers (`on-discover` `X-HIU-ID`), `hiStatus`/`sessionStatus` enums, canonical `"Curve25519"` parameter, `hiecm.concept.callback-authenticity`, and NRCeS `DocumentBundle`/`ImmunizationRecord`/`WellnessRecord`/`OPConsultRecord` StructureDefinitions.
+- **Official ABDM Docs MCP Server (`abdm-docs`):** Connected to `https://docs.abdm.gov.in/mcp` (`catalogue_version: 2026.09.16`) to verify exact HTTP paths, headers (`on-discover` `X-HIU-ID`), `hiStatus`/`sessionStatus` enums, canonical `"Curve25519"` parameter, `hiecm.concept.callback-authenticity`, Child ABHA eligibility (`authMethods: ["child"]`, `BENEFIT_NAME`), M3 `on-status` scope, and NRCeS `DocumentBundle`/`ImmunizationRecord`/`WellnessRecord`/`OPConsultRecord` StructureDefinitions.
 - **Published Standards Checked:** ABDM Milestone guides (`abdm-m1`, `abdm-gateway`), NRCeS ABDM FHIR Implementation Guide (`v6.5.0`, FHIR `4.0.1`, `https://nrces.in/ndhm/fhir/r4/6.5.0/`), and HL7 FHIR R4 (`https://hl7.org/fhir/R4/`).
 
 *(Early scaffolding prompt logs outside workspace files are not stored in the repository and are not fabricated here.)*
@@ -17,9 +17,9 @@ This document records the verifiable AI tools, official documentation connection
 ## 2. How AI-Generated Code Was Validated & Corrected
 
 1. **Automated Unit & Live PostgreSQL Integration Suites:**
-   - Backend suite (`node --test tests/*.test.js` across `foundation.test.js`, `m1.test.js`, `m2.test.js`, `m3.test.js`, `m4.test.js`, `priority1.test.js`, `priority2.test.js`, `security.test.js`) exercised against mocked external ABDM handlers (`fetchImpl`) and a real local Windows PostgreSQL 17 instance (`chip` database).
-   - Frontend suite (`vitest run` in `frontend/src/App.test.jsx`) asserting clinical rendering, AuthGate setup flow, and strict absence of IDs, passwords, tokens, and technical/milestone jargon across all 7 UI views and modals.
-2. **Database & Housekeeping Verification:** `npm run migrate` (7 migrations), `npm run db:check` (all `25` tables present, `0` missing), and `npm run retention:cleanup` (idempotent erasure + `retention_cleanup_runs` persistence).
+   - Backend suite (`node --test tests/*.test.js` across `foundation.test.js`, `m1.test.js`, `m2.test.js`, `m3.test.js`, `m4.test.js`, `priority1.test.js`, `priority2.test.js`, `security.test.js`, `edit1Identity.test.js`, `edit2Coverage.test.js`) exercised against mocked external ABDM handlers (`fetchImpl`) and a real local Windows PostgreSQL 17 instance (`chip` database).
+   - Frontend suite (`vitest run` in `frontend/src/App.test.jsx`) asserting clinical rendering, AuthGate setup flow, parent mobile sign-in without Aadhaar, independent child registration, and strict absence of IDs, passwords, tokens, and technical/milestone jargon across all 7 UI views and modals.
+2. **Database & Housekeeping Verification:** `npm run migrate` (8 migrations: `001`–`008`), `npm run db:check` (all `26` tables present, `0` missing), and `npm run retention:cleanup` (idempotent erasure + `retention_cleanup_runs` persistence).
 3. **Static & Build Checks:** `npm run check` (`node --check` across backend files + `vite build` production bundle) and live Chromium/webview UI inspection via browser verification.
 
 ---

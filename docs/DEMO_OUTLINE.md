@@ -20,7 +20,7 @@
    - Review clinical metric cards (`Registered Children`, `Clinical Health Records`, `Record Access Consents`, `Clinical Directory`) and recent healthcare activity.
 3. **Patients & Identity:**
    - Inspect **Patient Directory** search and **View Details** modal (demographics, guardian relationship, ABHA linkage status, related records — zero chart IDs or ABHA numbers/addresses shown).
-   - Walk through masked Aadhaar verification / enrolment inputs (`Register ABHA Identity`, `Verify Identity / Sign In`, `Guardian & Link Child`).
+   - Walk through parent mobile sign-in / registration (no Aadhaar required), separate parent ABHA connection (`Create Parent ABHA`), and independent child patient charting (`Parent Account & Children`) showing distinct child ABHA vs. guardian relationship status badges.
 4. **Health Records:**
    - Add a synthetic paediatric immunisation, wellness check, or outpatient consultation record and open **View Record** to show clean clinical summaries (no FHIR JSON or resource IDs).
 5. **Consent & Access:**

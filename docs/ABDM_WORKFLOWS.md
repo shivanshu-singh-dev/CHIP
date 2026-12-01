@@ -9,11 +9,13 @@ Internal CHIP operator APIs (`/api/m1/*`–`/api/m4/*`, except `/api/m3/data-pus
 | Area | Internal CHIP Route | External ABDM / NHPR Operation | Sync / Async | Local Verification Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Auth** | `POST /api/operator/register`, `/login`, `/logout`, `GET /me` | Local `scrypt` + `HttpOnly` cookie sessions (`admin\|clinician\|staff\|operator`) | Sync HTTP | Locally verified |
-| **M1** | `POST /api/m1/enrol/aadhaar/otp`, `/verify` | `/abha/api/v3/enrollment/request/otp`, `/enrol/byAadhaar` | Sync HTTP | Implemented, mocked ABDM |
-| **M1** | `POST /api/m1/auth/aadhaar/*`, `/mobile/*` | `/abha/api/v3/profile/login/request/otp`, `/verify`, `/verify/user` | Sync HTTP | Implemented, mocked ABDM |
-| **M1** | `GET /api/m1/profile/abha`, `POST /guardians/:id/children` | `/abha/api/v3/profile/account` + local PG child charts | Sync HTTP | Implemented, mocked ABDM |
+| **M1** | `POST /api/m1/account/register/*`, `/login/*`, `/recover/*`, `/link-abha` | Local Parent CHIP account (mandatory mobile + hashed ephemeral OTP, no Aadhaar) + optional Parent ABHA link | Sync HTTP | Locally verified (PG 17) |
+| **M1** | `POST /api/m1/enrol/aadhaar/otp`, `/verify` | `/abha/api/v3/enrollment/request/otp`, `/enrol/byAadhaar` (Parent adult ABHA, transient Aadhaar) | Sync HTTP | Implemented, mocked ABDM |
+| **M1** | `POST /api/m1/auth/aadhaar/*`, `/mobile/*` | `/abha/api/v3/profile/login/request/otp`, `/verify`, `/verify/user` (Parent existing ABHA) | Sync HTTP | Implemented, mocked ABDM |
+| **M1** | `POST /api/m1/children`, `GET /children/:id`, `POST /children/:id/guardians` | Local independent child patient charts & multi-guardian/nominee links (no ABHA required) | Sync HTTP | Locally verified (PG 17) |
+| **M1** | `POST /api/m1/children/:id/abha/enrol`, `/sync-abha`, `/link-verified` | `/enrol/byAadhaar` (`child`), `/enrollment/profile/children`, `/profile/account` (`403` unless NHA `government` + `BENEFIT_NAME`) | Sync HTTP | Gated / Mocked ABDM |
 | **M2** | `POST /api/m2/link-token/generate` | `/api/hiecm/v3/token/generate-token` + `/api/v3/hip/token/on-generate-token` | Async `202` + Callback | Implemented, mocked ABDM |
-| **M2** | `POST /api/m2/link/carecontext`, `/notifications/:txnId/retry` | `/api/hiecm/hip/v3/link/carecontext`, `/health-information/notify` | Async `202` + Outbox | Implemented, mocked ABDM |
+| **M2** | `POST /api/m2/link/carecontext`, `/context/notify`, `/sms/notify`, `/notifications/:txnId/retry` | `/api/hiecm/hip/v3/link/carecontext`, `/link/context/notify`, `/link/patient/links/sms/notify2`, `/health-information/notify` | Async `202` + Outbox | Implemented, mocked ABDM |
 | **M2** | User-Initiated Discovery & Link | `/api/v3/hip/patient/care-context/discover` (`X-HIU-ID`), `/init`, `/confirm` | Async Callbacks | Implemented, mocked ABDM |
 | **M2** | Inbound Consent & Encrypted Push | `/api/v3/consent/request/hip/notify`, `/api/v3/hip/health-information/request` | Async Callbacks + `Curve25519` Push | Implemented, mocked ABDM |
 | **M3** | `POST /api/m3/consent-requests` | `/api/hiecm/consent/v3/request/init` + `/api/v3/hiu/consent/request/on-init`, `/notify` | Async `202` + Callbacks | Implemented, mocked ABDM |

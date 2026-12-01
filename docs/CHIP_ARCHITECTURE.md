@@ -1,6 +1,6 @@
 # CHIP — System Architecture
 
-This document describes the implemented **CHIP (Child Health Infrastructure Platform)** architecture across the React UI, Express 5 backend, native Windows PostgreSQL 17 database (`25` tables across migrations `001`–`007`), internal NRCeS FHIR R4 `v6.5.0` layer, and ABDM HIE-CM v3 / NHPR integration modules. External ABDM endpoints marked `[External / Pending Sandbox]` are implemented and verified locally against mocks, awaiting WombTo18 sandbox credentials and public HTTPS reverse-proxy hosting.
+This document describes the implemented **CHIP (Child Health Infrastructure Platform)** architecture across the React UI, Express 5 backend, native Windows PostgreSQL 17 database (`26` tables across migrations `001`–`008`), internal NRCeS FHIR R4 `v6.5.0` layer, and ABDM HIE-CM v3 / NHPR integration modules. External ABDM endpoints marked `[External / Pending Sandbox]` are implemented and verified locally against mocks, awaiting WombTo18 sandbox credentials and public HTTPS reverse-proxy hosting.
 
 ---
 
@@ -9,7 +9,7 @@ This document describes the implemented **CHIP (Child Health Infrastructure Plat
 ```mermaid
 flowchart LR
   UI["React 19 Clinical UI (Vite)\nOverview | Patients | Records | Consent |\nProfessionals | Facilities | Settings"] -->|"/api/* (HttpOnly Cookie Session)"| API["Express 5 Backend\nhelmet, CORS, Rate Limiter, Operator RBAC & Anti-IDOR"]
-  API --> DB[("PostgreSQL 17\n25 Tables (001-007)")]
+  API --> DB[("PostgreSQL 17\n26 Tables (001-008)")]
   API --> FHIR["Internal FHIR R4 v6.5.0 Layer\nbundleBuilders & 5-Level bundleValidator"]
   API --> ABDM_LAYER["Shared ABDM Layer\ngatewaySession, certificateService, rsaCrypto,\nhttpClient, outboundOutbox, callbackAuth, keyVault"]
 
