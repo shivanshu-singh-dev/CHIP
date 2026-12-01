@@ -655,18 +655,34 @@ button:focus-visible {
 .check-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.38rem 0.72rem;
+  gap: 0.5rem;
+  padding: 0.42rem 0.85rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   font-weight: 500;
   background: #ffffff;
+  white-space: nowrap;
   cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
 }
 
-.check-pill input {
+.check-pill:hover {
+  border-color: var(--brand-primary);
+  background: var(--bg-subtle);
+}
+
+.check-pill input,
+.check-pill input[type='checkbox'],
+.checkbox-card input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
   margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
 }
 
 /* --- Status Pills & Banners --- */
