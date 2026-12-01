@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Icon } from './ui/Icon.jsx';
+import { AlertBanner, StatusBadge } from './ui/Primitives.jsx';
 
 export default function EnrolPanel({ api, onEnrolled }) {
   const [consentInfo, setConsentInfo] = useState(null);
@@ -18,11 +20,14 @@ export default function EnrolPanel({ api, onEnrolled }) {
 
   useEffect(() => {
     let active = true;
-    api.getEnrolmentConsent().then((res) => {
-      if (active && res?.ok) {
-        setConsentInfo(res.body);
-      }
-    }).catch(() => {});
+    api
+      .getEnrolmentConsent()
+      .then((res) => {
+        if (active && res?.ok) {
+          setConsentInfo(res.body);
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -41,13 +46,13 @@ export default function EnrolPanel({ api, onEnrolled }) {
 
     if (!consentAgreed) {
       setTxStatus('failed');
-      setErrorMessage('Please agree to the ABHA enrolment consent terms before proceeding.');
+      setErrorMessage('Please confirm the parent or guardian agrees to the ABHA identity terms before continuing.');
       return;
     }
 
     if (!/^\d{12}$/.test(aadhaarNumber.trim())) {
       setTxStatus('failed');
-      setErrorMessage('Aadhaar Number is not valid');
+      setErrorMessage('Please enter a valid 12-digit Aadhaar number.');
       return;
     }
 
@@ -63,14 +68,14 @@ export default function EnrolPanel({ api, onEnrolled }) {
 
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Failed to request Aadhaar OTP.');
+      setErrorMessage(res.body?.error || 'Could not send Aadhaar verification code.');
       return;
     }
 
     setEnrolmentState(res.body);
     setCooldown(res.body?.aadhaarResendCooldownSeconds || 60);
     setTxStatus('success');
-    setStatusMessage(res.body?.maskedMobileMessage || 'OTP sent to Aadhaar-linked mobile.');
+    setStatusMessage(res.body?.maskedMobileMessage || 'Verification code sent to Aadhaar-linked mobile.');
   }
 
   async function handleResendOtp() {
@@ -80,13 +85,13 @@ export default function EnrolPanel({ api, onEnrolled }) {
     const res = await api.resendEnrolAadhaarOtp({ enrolmentId: enrolmentState.enrolmentId });
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Failed to resend OTP.');
+      setErrorMessage(res.body?.error || 'Could not resend verification code.');
       return;
     }
     setEnrolmentState(res.body);
     setCooldown(res.body?.aadhaarResendCooldownSeconds || 60);
     setTxStatus('success');
-    setStatusMessage(res.body?.maskedMobileMessage || 'OTP resent.');
+    setStatusMessage(res.body?.maskedMobileMessage || 'Verification code resent.');
   }
 
   async function handleVerifyOtp(e) {
@@ -104,7 +109,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
 
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'OTP verification failed.');
+      setErrorMessage(res.body?.error || 'Verification code check failed.');
       return;
     }
 
@@ -112,8 +117,8 @@ export default function EnrolPanel({ api, onEnrolled }) {
     setTxStatus('success');
     setStatusMessage(
       res.body?.isNew === false
-        ? `${res.body.message} (existing ABHA linked)`
-        : res.body?.message || 'ABHA created successfully.'
+        ? `${res.body.message || 'Existing ABHA identity linked.'}`
+        : res.body?.message || 'Parent / Guardian ABHA identity registered.'
     );
     onEnrolled?.({
       enrolmentId: res.body.enrolmentId,
@@ -128,7 +133,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
     const res = await api.getAbhaAddressSuggestions(enrolmentState.enrolmentId);
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Could not load ABHA address suggestions.');
+      setErrorMessage(res.body?.error || 'Could not load suggested ABHA addresses.');
       return;
     }
     setSuggestions(res.body?.abhaAddressList || []);
@@ -146,7 +151,7 @@ export default function EnrolPanel({ api, onEnrolled }) {
     });
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Could not assign ABHA address.');
+      setErrorMessage(res.body?.error || 'Could not assign preferred ABHA address.');
       return;
     }
     setEnrolmentState(res.body);
@@ -163,165 +168,200 @@ export default function EnrolPanel({ api, onEnrolled }) {
     });
   }
 
+  const badgeTone =
+    txStatus === 'failed'
+      ? 'danger'
+      : txStatus === 'pending'
+        ? 'warning'
+        : enrolmentState?.abhaNumber
+          ? 'success'
+          : 'neutral';
+  const badgeLabel =
+    txStatus === 'pending'
+      ? 'Processing'
+      : txStatus === 'failed'
+        ? 'Needs Attention'
+        : enrolmentState?.abhaNumber
+          ? 'Identity Registered'
+          : enrolmentState
+            ? 'Verification Pending'
+            : 'Ready';
+
   return (
     <section className="card">
       <div className="card-header">
-        <h2>Parent / Guardian ABHA Enrolment (Aadhaar OTP)</h2>
-        <span className={`badge badge-${txStatus === 'idle' ? 'pending' : txStatus}`}>
-          {txStatus}
-        </span>
+        <div className="card-title-group">
+          <h2>Register Parent or Guardian ABHA Identity</h2>
+          <p className="card-description">
+            Verify a guardian with Aadhaar OTP to establish a trusted identity anchor for linked child records.
+          </p>
+        </div>
+        <StatusBadge tone={badgeTone} label={badgeLabel} />
       </div>
 
-      {consentInfo && !consentInfo.facilityConsentFinalized ? (
-        <p className="notice">{consentInfo.pendingNotice}</p>
-      ) : null}
+      <div className="stack">
+        {errorMessage ? <AlertBanner tone="danger">{errorMessage}</AlertBanner> : null}
+        {statusMessage ? <AlertBanner tone="success">{statusMessage}</AlertBanner> : null}
 
-      {errorMessage ? (
-        <div className="alert alert-error" role="alert">
-          {errorMessage}
-        </div>
-      ) : null}
-      {statusMessage ? (
-        <div className="alert alert-success" role="status">
-          {statusMessage}
-        </div>
-      ) : null}
-
-      {!enrolmentState ? (
-        <form onSubmit={handleSendOtp} className="stack">
-          <div className="consent-box">
-            <strong>
-              ABHA Enrolment Terms ({consentInfo?.consentCode || 'abha-enrollment'} v
-              {consentInfo?.consentVersion || '1.4'})
-            </strong>
-            <p className="consent-text">{consentInfo?.termsAndConditions || 'Loading consent...'}</p>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={consentAgreed}
-                onChange={(e) => setConsentAgreed(e.target.checked)}
-              />
-              <span>I agree to the ABHA enrolment terms and conditions above</span>
-            </label>
-          </div>
-
-          <div className="form-grid">
-            <label>
-              Aadhaar Number (12 digits)
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={12}
-                value={aadhaarNumber}
-                onChange={(e) => setAadhaarNumber(e.target.value)}
-                placeholder="12-digit sandbox Aadhaar"
-              />
-            </label>
-            <label>
-              Communication Mobile (optional, 10 digits)
-              <input
-                type="tel"
-                maxLength={10}
-                value={mobile}
-                onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit mobile"
-              />
-            </label>
-            <label>
-              Operator Name (optional)
-              <input
-                type="text"
-                value={operatorName}
-                onChange={(e) => setOperatorName(e.target.value)}
-              />
-            </label>
-            <label>
-              Guardian Name (optional)
-              <input
-                type="text"
-                value={beneficiaryName}
-                onChange={(e) => setBeneficiaryName(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <button type="submit" disabled={txStatus === 'pending'}>
-            Send Aadhaar OTP
-          </button>
-        </form>
-      ) : !enrolmentState.abhaNumber ? (
-        <form onSubmit={handleVerifyOtp} className="stack">
-          <p className="meta">
-            Transaction ID: <code>{enrolmentState.abdmTxnId}</code>
-          </p>
-          <label>
-            Enter 6-digit Aadhaar OTP
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={otp}
-              onChange={(e) => setOtp(e.target.value)}
-              placeholder="6-digit OTP"
-            />
-          </label>
-          <div className="button-row">
-            <button type="submit" disabled={txStatus === 'pending' || otp.trim().length !== 6}>
-              Verify OTP &amp; Enrol
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={handleResendOtp}
-              disabled={txStatus === 'pending' || cooldown > 0 || enrolmentState.aadhaarResendsRemaining === 0}
-            >
-              {cooldown > 0
-                ? `Resend OTP (${cooldown}s)`
-                : `Resend OTP (${enrolmentState.aadhaarResendsRemaining} left)`}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div className="stack">
-          <p>
-            <strong>ABHA Number:</strong> {enrolmentState.abhaNumber}
-          </p>
-          <p>
-            <strong>Preferred ABHA Address:</strong>{' '}
-            {enrolmentState.preferredAbhaAddress || 'Default assigned'}
-          </p>
-          <div className="button-row">
-            <button type="button" className="secondary" onClick={handleLoadSuggestions}>
-              Fetch ABHA Address Suggestions
-            </button>
-          </div>
-          {suggestions.length > 0 ? (
-            <div className="chip-list">
-              {suggestions.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className="chip"
-                  onClick={() => setChosenAddress(s)}
-                >
-                  {s}
-                </button>
-              ))}
+        {!enrolmentState ? (
+          <form onSubmit={handleSendOtp} className="stack">
+            <div className="checkbox-card" style={{ flexDirection: 'column', cursor: 'default' }}>
+              <strong>Identity Registration Consent Terms</strong>
+              <div className="consent-scroll">
+                {consentInfo?.termsAndConditions || 'Loading identity registration terms...'}
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={consentAgreed}
+                  onChange={(e) => setConsentAgreed(e.target.checked)}
+                />
+                <span>The guardian has reviewed and agrees to the ABHA identity terms above</span>
+              </label>
             </div>
-          ) : null}
-          <form onSubmit={handleClaimAddress} className="button-row">
-            <input
-              type="text"
-              value={chosenAddress}
-              onChange={(e) => setChosenAddress(e.target.value)}
-              placeholder="8-18 chars (e.g. name.1992@sbx)"
-            />
-            <button type="submit" disabled={txStatus === 'pending'}>
-              Claim Preferred Address
-            </button>
+
+            <div className="form-grid">
+              <label className="field">
+                <span className="field-label">
+                  Aadhaar Number <span className="field-required">*</span>
+                </span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={12}
+                  value={aadhaarNumber}
+                  onChange={(e) => setAadhaarNumber(e.target.value)}
+                  placeholder="12-digit Aadhaar number"
+                />
+                <span className="field-hint">Encrypted before transmission and never saved in CHIP.</span>
+              </label>
+
+              <label className="field">
+                <span className="field-label">Communication Mobile (Optional)</span>
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value)}
+                  placeholder="10-digit mobile number"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Guardian Full Name (Optional)</span>
+                <input
+                  type="text"
+                  value={beneficiaryName}
+                  onChange={(e) => setBeneficiaryName(e.target.value)}
+                  placeholder="Parent or guardian name"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Intake Staff Name (Optional)</span>
+                <input
+                  type="text"
+                  value={operatorName}
+                  onChange={(e) => setOperatorName(e.target.value)}
+                  placeholder="Clinic staff member"
+                />
+              </label>
+            </div>
+
+            <div className="button-row">
+              <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending'}>
+                {txStatus === 'pending' ? 'Sending Verification Code...' : 'Send Aadhaar OTP'}
+              </button>
+            </div>
           </form>
-        </div>
-      )}
+        ) : !enrolmentState.abhaNumber ? (
+          <form onSubmit={handleVerifyOtp} className="stack">
+            <label className="field">
+              <span className="field-label">
+                6-Digit Verification Code (OTP) <span className="field-required">*</span>
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value)}
+                placeholder="Enter 6-digit OTP"
+              />
+            </label>
+            <div className="button-row">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={txStatus === 'pending' || otp.trim().length !== 6}
+              >
+                Verify &amp; Complete Registration
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleResendOtp}
+                disabled={txStatus === 'pending' || cooldown > 0 || enrolmentState.aadhaarResendsRemaining === 0}
+              >
+                {cooldown > 0
+                  ? `Resend Code (${cooldown}s)`
+                  : `Resend Code (${enrolmentState.aadhaarResendsRemaining} left)`}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="stack">
+            <div className="kv-grid">
+              <div className="kv-item">
+                <span className="kv-label">ABHA Number</span>
+                <span className="kv-val">{enrolmentState.abhaNumber}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Preferred ABHA Address</span>
+                <span className="kv-val">
+                  {enrolmentState.preferredAbhaAddress || 'Not yet chosen'}
+                </span>
+              </div>
+            </div>
+
+            <div className="button-row">
+              <button type="button" className="btn btn-secondary" onClick={handleLoadSuggestions}>
+                <Icon name="refresh" size={15} />
+                <span>Load Address Suggestions</span>
+              </button>
+            </div>
+
+            {suggestions.length > 0 ? (
+              <div className="chip-list">
+                {suggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => setChosenAddress(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <form onSubmit={handleClaimAddress} className="button-row">
+              <div className="field" style={{ flex: '1 1 260px' }}>
+                <input
+                  type="text"
+                  value={chosenAddress}
+                  onChange={(e) => setChosenAddress(e.target.value)}
+                  placeholder="Choose preferred ABHA address (e.g. name.1992@sbx)"
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending'}>
+                Set Preferred Address
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

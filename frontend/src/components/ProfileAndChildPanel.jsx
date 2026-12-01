@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Icon } from './ui/Icon.jsx';
+import { AlertBanner, EmptyState, StatusBadge } from './ui/Primitives.jsx';
 
-export default function ProfileAndChildPanel({ api, activeSession }) {
+export default function ProfileAndChildPanel({ api, activeSession, onChildLinked }) {
   const [guardian, setGuardian] = useState(activeSession?.guardian || null);
   const [children, setChildren] = useState([]);
   const [childName, setChildName] = useState('');
@@ -39,14 +41,14 @@ export default function ProfileAndChildPanel({ api, activeSession }) {
 
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Failed to sync ABHA profile.');
+      setErrorMessage(res.body?.error || 'Could not load updated identity details.');
       return;
     }
 
     setGuardian(res.body.guardian);
     setChildren(res.body.children || []);
     setTxStatus('success');
-    setStatusMessage('ABHA profile synced and persisted.');
+    setStatusMessage('Guardian identity details updated.');
   }
 
   async function handleRegisterChild(e) {
@@ -65,7 +67,7 @@ export default function ProfileAndChildPanel({ api, activeSession }) {
 
     if (!res.ok) {
       setTxStatus('failed');
-      setErrorMessage(res.body?.error || 'Failed to register child record.');
+      setErrorMessage(res.body?.error || 'Could not register child record.');
       return;
     }
 
@@ -76,129 +78,147 @@ export default function ProfileAndChildPanel({ api, activeSession }) {
     setTxStatus('success');
     setStatusMessage(
       res.body.created
-        ? `Child record ${saved.chipPatientCode} created and linked to guardian.`
-        : `Existing child record ${saved.chipPatientCode} matched and linked.`
+        ? `Child record ${saved.chipPatientCode} registered and linked to guardian.`
+        : `Existing child record ${saved.chipPatientCode} linked to guardian.`
     );
+    onChildLinked?.();
   }
 
   return (
     <section className="card">
       <div className="card-header">
-        <h2>Guardian ABHA Profile &amp; Child Association</h2>
-        <span className={`badge badge-${txStatus === 'idle' ? 'pending' : txStatus}`}>
-          {txStatus}
-        </span>
+        <div className="card-title-group">
+          <h2>Guardian Identity &amp; Linked Child Patients</h2>
+          <p className="card-description">
+            Child patient charts stay separate from a parent or guardian’s personal ABHA identity.
+          </p>
+        </div>
+        {guardian ? (
+          <StatusBadge tone={guardian.kycVerified ? 'success' : 'warning'} label={guardian.kycVerified ? 'Identity Verified' : 'Verification Pending'} />
+        ) : null}
       </div>
 
-      <p className="notice">
-        Guardian ABHA is used strictly as the verified parent/guardian anchor. Child ABHA remains
-        unassigned until NHA Government-integrator approval is confirmed.
-      </p>
+      <div className="stack">
+        {errorMessage ? <AlertBanner tone="danger">{errorMessage}</AlertBanner> : null}
+        {statusMessage ? <AlertBanner tone="success">{statusMessage}</AlertBanner> : null}
 
-      {errorMessage ? (
-        <div className="alert alert-error" role="alert">
-          {errorMessage}
-        </div>
-      ) : null}
-      {statusMessage ? (
-        <div className="alert alert-success" role="status">
-          {statusMessage}
-        </div>
-      ) : null}
-
-      {!guardian ? (
-        <p className="meta">
-          Complete Parent/Guardian Enrolment or Login first to load or associate child records.
-        </p>
-      ) : (
-        <div className="stack">
-          <div className="profile-summary">
-            <div>
-              <strong>Guardian ABHA Number:</strong> {guardian.abhaNumber}
-            </div>
-            <div>
-              <strong>Preferred ABHA Address:</strong>{' '}
-              {guardian.preferredAbhaAddress || 'Not assigned'}
-            </div>
-            <div>
-              <strong>Name:</strong> {guardian.fullName || 'Synced on profile fetch'}
-            </div>
-            <div>
-              <strong>KYC Verified:</strong> {guardian.kycVerified ? 'Yes' : 'No / Pending'}
-            </div>
-          </div>
-
-          {activeSession?.authSessionId || activeSession?.enrolmentId ? (
-            <div className="button-row">
-              <button type="button" className="secondary" onClick={handleSyncProfile}>
-                Sync Live ABHA Profile
-              </button>
-            </div>
-          ) : null}
-
-          {guardian.id ? (
-            <form onSubmit={handleRegisterChild} className="stack">
-              <h3>Link Internal Child Patient Record</h3>
-              <div className="form-grid">
-                <label>
-                  Child Full Name
-                  <input
-                    type="text"
-                    required
-                    value={childName}
-                    onChange={(e) => setChildName(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Date of Birth
-                  <input
-                    type="date"
-                    required
-                    value={childDob}
-                    onChange={(e) => setChildDob(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Gender
-                  <select value={childGender} onChange={(e) => setChildGender(e.target.value)}>
-                    <option value="M">Male (M)</option>
-                    <option value="F">Female (F)</option>
-                    <option value="O">Other (O)</option>
-                  </select>
-                </label>
-                <label>
-                  Guardian Relationship
-                  <input
-                    type="text"
-                    value={relationship}
-                    onChange={(e) => setRelationship(e.target.value)}
-                  />
-                </label>
+        {!guardian ? (
+          <EmptyState
+            icon="patients"
+            title="No active guardian identity selected"
+            description="Verify an existing guardian or register an ABHA identity first to view profile details and link child patient records."
+          />
+        ) : (
+          <>
+            <div className="kv-grid">
+              <div className="kv-item">
+                <span className="kv-label">Guardian ABHA Number</span>
+                <span className="kv-val">{guardian.abhaNumber || '—'}</span>
               </div>
-              <button type="submit" disabled={txStatus === 'pending'}>
-                Register &amp; Link Child Record
-              </button>
-            </form>
-          ) : null}
+              <div className="kv-item">
+                <span className="kv-label">Guardian ABHA Address</span>
+                <span className="kv-val">{guardian.preferredAbhaAddress || 'Not assigned'}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Guardian Name</span>
+                <span className="kv-val">{guardian.fullName || 'Available after details refresh'}</span>
+              </div>
+              <div className="kv-item">
+                <span className="kv-label">Verification Status</span>
+                <span className="kv-val">{guardian.kycVerified ? 'Verified' : 'Pending'}</span>
+              </div>
+            </div>
 
-          <div>
-            <h3>Linked Children ({children.length})</h3>
-            {children.length === 0 ? (
-              <p className="meta">No child records linked to this guardian yet.</p>
-            ) : (
-              <ul className="list">
-                {children.map((c) => (
-                  <li key={c.id}>
-                    <strong>{c.fullName}</strong> ({c.chipPatientCode}) · {c.gender} ·{' '}
-                    {String(c.dateOfBirth).slice(0, 10)} · Child ABHA:{' '}
-                    {c.childAbhaNumber || 'Unassigned (Guardian Anchor)'}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
+            {activeSession?.authSessionId || activeSession?.enrolmentId ? (
+              <div className="button-row">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleSyncProfile}>
+                  <Icon name="refresh" size={14} />
+                  <span>Refresh Identity Details</span>
+                </button>
+              </div>
+            ) : null}
+
+            {guardian.id ? (
+              <form onSubmit={handleRegisterChild} className="stack">
+                <h3>Add &amp; Link Child Patient</h3>
+                <div className="form-grid">
+                  <label className="field">
+                    <span className="field-label">
+                      Child Full Name <span className="field-required">*</span>
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={childName}
+                      onChange={(e) => setChildName(e.target.value)}
+                      placeholder="Full legal name"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">
+                      Date of Birth <span className="field-required">*</span>
+                    </span>
+                    <input
+                      type="date"
+                      required
+                      value={childDob}
+                      onChange={(e) => setChildDob(e.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Gender</span>
+                    <select value={childGender} onChange={(e) => setChildGender(e.target.value)}>
+                      <option value="M">Male</option>
+                      <option value="F">Female</option>
+                      <option value="O">Other</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Guardian Relationship</span>
+                    <select value={relationship} onChange={(e) => setRelationship(e.target.value)}>
+                      <option value="parent_guardian">Parent / Guardian</option>
+                      <option value="mother">Mother</option>
+                      <option value="father">Father</option>
+                      <option value="legal_guardian">Legal Guardian</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="button-row">
+                  <button type="submit" className="btn btn-primary" disabled={txStatus === 'pending'}>
+                    <Icon name="plus" size={16} />
+                    <span>Add &amp; Link Child Patient</span>
+                  </button>
+                </div>
+              </form>
+            ) : null}
+
+            <div>
+              <h3>Linked Children ({children.length})</h3>
+              {children.length === 0 ? (
+                <p className="muted">No child patients have been linked to this guardian yet.</p>
+              ) : (
+                <div className="entity-list">
+                  {children.map((c) => (
+                    <div key={c.id} className="entity-row">
+                      <div>
+                        <strong>{c.fullName}</strong>{' '}
+                        <code>{c.chipPatientCode}</code>
+                        <div className="muted">
+                          DOB: {String(c.dateOfBirth).slice(0, 10)} · Gender: {c.gender} · Relationship: {c.relationship}
+                        </div>
+                      </div>
+                      <StatusBadge
+                        tone={c.childAbhaNumber ? 'success' : 'neutral'}
+                        label={c.childAbhaNumber ? `Child ABHA: ${c.childAbhaNumber}` : 'Child ABHA Unassigned (Guardian Anchor)'}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </section>
   );
 }

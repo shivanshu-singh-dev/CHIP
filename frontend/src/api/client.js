@@ -209,6 +209,14 @@ export function getM3ReceivedRecordById(id) {
   return requestJson(`/api/m3/received-records/${encodeURIComponent(id)}`);
 }
 
+export function runM3RetentionCleanup() {
+  return requestJson('/api/m3/retention/cleanup', { method: 'POST' });
+}
+
+export function retryM3Notification(transactionId) {
+  return requestJson(`/api/m3/notifications/${encodeURIComponent(transactionId)}/retry`, { method: 'POST' });
+}
+
 // --- M4 HPR & HFR Registries ---
 
 export function getM4Dashboard() {
@@ -217,6 +225,27 @@ export function getM4Dashboard() {
 
 export function generateM4AadhaarLink() {
   return requestJson('/api/m4/hpr/aadhaar/link', { method: 'POST' });
+}
+
+export function pollM4AadhaarStatus(payload) {
+  return requestJson('/api/m4/hpr/aadhaar/status', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function verifyM4Aadhaar(payload) {
+  return requestJson('/api/m4/hpr/aadhaar/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export function createM4Hpid(payload) {
+  return requestJson('/api/m4/hpr/hpid/create', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
 }
 
 export function loginM4HprPassword(payload) {

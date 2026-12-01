@@ -2,7 +2,7 @@
 
 CHIP is a child health infrastructure platform prototype being built to integrate with India's **Ayushman Bharat Digital Mission (ABDM)** HIE-CM v3 sandbox across Milestones M1–M4.
 
-> **Status:** Milestones **M1–M4** are implemented and locally verified (Express backend, Swagger/OpenAPI `0.5.0`, native Windows PostgreSQL schema across 22 tables, ABDM gateway/security layer, M1 ABHA enrolment/login/guardian–child link, M2 HIP clinical FHIR R4 records/linking/Fidelius transfer, M3 HIU consent/artefact/decryption/validation, M4 HPR/HFR/Bridge registry workflows, and React UI across all 4 tabs). Live ABDM Sandbox API verification remains pending WombTo18 sandbox credentials, HFR/HIP/HIU/Bridge IDs, public HTTPS callback URL, and integrator classification confirmation. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
+> **Status:** Milestones **M1–M4** are implemented and locally verified (Express backend, Swagger/OpenAPI `0.5.0`, native Windows PostgreSQL schema across 23 tables via migrations `001`–`005`, ABDM gateway/security layer, operator session authentication & RBAC, M1 ABHA enrolment/login/guardian–child link, M2 HIP clinical FHIR R4 records/linking/Fidelius transfer, M3 HIU consent/artefact/decryption/validation, M4 HPR/HFR/Bridge registry workflows, and redesigned clinical React UI). Live ABDM Sandbox API verification remains pending WombTo18 sandbox credentials, HFR/HIP/HIU/Bridge IDs, public HTTPS callback URL, and integrator classification confirmation. CHIP is strictly an **ABDM sandbox prototype** and is not production-certified.
 
 ---
 
@@ -22,8 +22,9 @@ CHIP is a child health infrastructure platform prototype being built to integrat
   - HIU consent initiation, callback verification (`/api/v3/hiu/*` with `Bearer` + `X-HIU-ID` + idempotency), artefact fetch & `REVOKED`/`EXPIRED`/date-range enforcement, ephemeral X25519 key generation (private keys stored server-side only), separate `/api/m3/data-push` receiver with decryption, MD5 checksum verification, and NRCeS FHIR R4 validation
 - **M4 — HPR & HFR Registry (`backend/src/services/m4/`):**
   - HP-ID Aadhaar redirect (5-min TTL) & password login (`hpr_token` kept server-side), `RSA/ECB/PKCS1Padding` mobile encryption, HPR registration/lookup (`Doctor`, `Nurse`, `Pharmacist`), 4-step HFR facility onboarding, professional–facility links, and Facility-to-Bridge linkage (`/v1/bridges/MutipleHRPAddUpdateServices`)
-- **Frontend Console (`frontend/`):**
-  - React + Vite UI covering M1 Enrolment/Login/Guardian–Child, M2 HIP, M3 HIU, and M4 Registry tabs
+- **Frontend Platform (`frontend/`):**
+  - Unified React (`19.x`) + Vite operational healthcare console (`Overview`, `Patients & Identity`, `Health Records`, `Consent & Access`, `Healthcare Professionals`, `Healthcare Facilities`, `Settings`) with dedicated first-time admin setup / sign-in (`AuthGate`), responsive sidebar + mobile navigation drawer, modal clinical record & consent viewers (with optional secondary Technical FHIR View), and restricted `Settings -> Integration Diagnostics` + `Exchange & Retention` administration controls
+  - Redesigned UI browser evidence (synthetic data screenshots): [`docs/evidence/ui-redesign/`](./docs/evidence/ui-redesign/) (`01-overview-desktop.png`, `02-overview-mobile.png`, `03-settings-diagnostics-desktop.png`)
 - **Documentation & Governance:**
   - Full M1–M4 system & sequence diagrams: [`docs/CHIP_ARCHITECTURE.md`](./docs/CHIP_ARCHITECTURE.md)
   - Database schema & ER diagram (23 tables): [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md)
@@ -38,7 +39,7 @@ CHIP is a child health infrastructure platform prototype being built to integrat
 
 **Pending implementation / deferred scope:**
 - **M1 Deferred:** Find ABHA by mobile, Scan & Share, Forgot ABHA, biometric/face auth, demographic auth, profile editing/re-KYC, and Child ABHA (`authMethods: ["child"]` disabled pending NHA approval)
-- **Production Hardening Not Yet Included:** Internal CHIP operator API routes (`/api/m1/*`, `/api/m2/*`, `/api/m3/*`, `/api/m4/*`) do not yet implement operator authentication/RBAC (intended for local/sandbox prototype evaluation behind a trusted local boundary; ABDM callback routes `/api/v3/*` enforce Bearer + facility ID checks, though cryptographic ABDM gateway JWT signature verification awaits live sandbox public JWKS/gateway validation).
+- **Production Hardening Remaining:** Operator routes (`/api/m1/*`–`/api/m4/*`) enforce `HttpOnly` signed session cookie authentication + admin RBAC when `CHIP_OPERATOR_AUTH_ENABLED=true`, while ABDM callback routes `/api/v3/*` enforce Bearer presence + facility header (`X-HIP-ID` / `X-HIU-ID`) checks and idempotency; full cryptographic ABDM gateway JWT signature verification awaits live sandbox public JWKS/gateway validation.
 
 ---
 
@@ -158,8 +159,8 @@ npm run build   # Builds frontend production bundle
 
 ## Current Limitations and Pending Integrations
 
-- Native Windows PostgreSQL (`postgresql-x64-17`) and `001`–`004` migrations (22 tables) are configured and locally verified; all ABDM external API calls are currently locally tested via mocks only.
+- Native Windows PostgreSQL (`postgresql-x64-17`) and `001`–`005` migrations (23 tables) are configured and locally verified; all ABDM external API calls are currently locally tested via mocks only.
 - ABDM Sandbox credentials (`clientId`, `clientSecret`, `X-CM-ID`), integrator classification (private vs. government for final consent wording), and NHA Child ABHA eligibility (`BENEFIT_NAME`) remain pending from WombTo18.
 - Dedicated Child ABHA endpoints remain disabled until NHA approval and sandbox support are confirmed; CHIP uses a Parent/Guardian ABHA fallback linked to distinct internal child records.
 - Live ABDM sandbox verification of M1–M4 flows remains pending WombTo18 sandbox credentials, HFR/HIP/HIU/Bridge registration IDs, and public HTTPS callback URLs.
-- Internal operator API endpoints lack operator authentication/RBAC in this sandbox prototype build; `/api/v3/*` callbacks validate Bearer header presence and facility header match (`X-HIP-ID` / `X-HIU-ID`), and `/api/m3/data-push` expects authenticated ABDM flow keys (`transactionId` + Curve25519 ECDH decryption).
+- Callback routes `/api/v3/*` currently verify Bearer header presence and facility ID matching (`X-HIP-ID` / `X-HIU-ID`); cryptographic gateway JWKS verification and live sandbox end-to-end callback signatures remain pending live sandbox onboarding.

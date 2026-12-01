@@ -1,283 +1,262 @@
 import { useEffect, useState } from 'react';
 import * as defaultApi from './api/client.js';
-import EnrolPanel from './components/EnrolPanel.jsx';
-import LoginPanel from './components/LoginPanel.jsx';
-import ProfileAndChildPanel from './components/ProfileAndChildPanel.jsx';
-import M2HipPanel from './components/M2HipPanel.jsx';
-import M3HiuPanel from './components/M3HiuPanel.jsx';
-import M4RegistryPanel from './components/M4RegistryPanel.jsx';
+import AuthGate from './components/AuthGate.jsx';
+import ConsentExchangeView from './components/ConsentExchangeView.jsx';
+import FacilitiesView from './components/FacilitiesView.jsx';
+import HealthRecordsView from './components/HealthRecordsView.jsx';
+import OverviewView from './components/OverviewView.jsx';
+import PatientsIdentityView from './components/PatientsIdentityView.jsx';
+import ProfessionalsView from './components/ProfessionalsView.jsx';
+import SettingsView from './components/SettingsView.jsx';
+import { Icon } from './components/ui/Icon.jsx';
+import { AlertBanner } from './components/ui/Primitives.jsx';
 
-function StatusBadge({ state, label }) {
-  return <span className={`badge badge-${state}`}>{label}</span>;
-}
+const NAV_GROUPS = [
+  {
+    label: 'Clinical Operations',
+    items: [
+      { id: 'overview', label: 'Overview', icon: 'overview' },
+      { id: 'patients', label: 'Patients & Identity', icon: 'patients' },
+      { id: 'records', label: 'Health Records', icon: 'records' },
+      { id: 'consent', label: 'Consent & Access', icon: 'consent' }
+    ]
+  },
+  {
+    label: 'Clinic Network',
+    items: [
+      { id: 'professionals', label: 'Healthcare Professionals', icon: 'professionals' },
+      { id: 'facilities', label: 'Healthcare Facilities', icon: 'facilities' }
+    ]
+  },
+  {
+    label: 'Administration',
+    items: [{ id: 'settings', label: 'Settings', icon: 'settings' }]
+  }
+];
+
+const PAGE_LABELS = {
+  overview: 'Overview',
+  patients: 'Patients & Identity',
+  records: 'Health Records',
+  consent: 'Consent & Access',
+  professionals: 'Healthcare Professionals',
+  facilities: 'Healthcare Facilities',
+  settings: 'Settings & Administration'
+};
 
 export default function App({ api = defaultApi, fetcher = null }) {
   const effectiveApi = fetcher
-    ? { ...defaultApi, loadFoundationStatus: fetcher }
+    ? {
+        ...defaultApi,
+        loadFoundationStatus: fetcher,
+        getOperatorMe: async () => ({ ok: false })
+      }
     : api;
 
-  const [tab, setTab] = useState('enrol');
-  const [state, setState] = useState('pending');
-  const [data, setData] = useState(null);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [activeSession, setActiveSession] = useState(null);
+  const [section, setSection] = useState('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [foundationData, setFoundationData] = useState(null);
   const [operatorInfo, setOperatorInfo] = useState(null);
-  const [opCreds, setOpCreds] = useState({ username: '', password: '' });
-  const [opError, setOpError] = useState('');
+  const [activeSession, setActiveSession] = useState(null);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [loading, setLoading] = useState(true);
 
   async function refresh() {
-    setState('pending');
     setErrorMessage('');
     try {
-      const [result, opRes] = await Promise.all([
+      const [foundationResult, opResult] = await Promise.all([
         effectiveApi.loadFoundationStatus(),
         effectiveApi.getOperatorMe ? effectiveApi.getOperatorMe() : Promise.resolve(null)
       ]);
-      setData(result);
-      if (opRes?.ok) setOperatorInfo(opRes.body);
-      setState('success');
+      setFoundationData(foundationResult);
+      if (opResult?.ok) {
+        setOperatorInfo(opResult.body);
+      } else {
+        setOperatorInfo(null);
+      }
     } catch {
       setErrorMessage('Unable to reach CHIP backend service.');
-      setState('failed');
+    } finally {
+      setLoading(false);
     }
-  }
-
-  async function handleOperatorAuth(e) {
-    e.preventDefault();
-    setOpError('');
-    const action = operatorInfo?.needsBootstrap ? effectiveApi.registerOperator : effectiveApi.loginOperator;
-    const res = await action({ username: opCreds.username, password: opCreds.password });
-    if (!res.ok) {
-      setOpError(res.body?.error || 'Operator authentication failed.');
-      return;
-    }
-    if (operatorInfo?.needsBootstrap) {
-      await effectiveApi.loginOperator({ username: opCreds.username, password: opCreds.password });
-    }
-    setOpCreds({ username: '', password: '' });
-    await refresh();
-  }
-
-  async function handleOperatorLogout() {
-    await effectiveApi.logoutOperator?.();
-    await refresh();
   }
 
   useEffect(() => {
     refresh();
   }, []);
 
-  const healthOk = Boolean(data?.health?.ok);
-  const dbConnected = Boolean(data?.db?.ok && data?.db?.body?.status === 'connected');
-  const capabilities = data?.capabilities?.body || null;
+  async function handleLogout() {
+    await effectiveApi.logoutOperator?.();
+    setSection('overview');
+    setActiveSession(null);
+    await refresh();
+  }
 
-  function handleGuardianSession(sessionInfo) {
-    setActiveSession(sessionInfo);
+  function handleNavigate(targetSection) {
+    setSection(targetSection);
+    setMobileMenuOpen(false);
+  }
+
+  if (loading) {
+    return (
+      <main className="auth-screen">
+        <section className="auth-card" aria-busy="true">
+          <div className="auth-header">
+            <div className="brand-mark">
+              <Icon name="brand" size={20} />
+            </div>
+            <h1>CHIP</h1>
+            <p>Connecting to clinic workspace...</p>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (operatorInfo?.authEnabled && !operatorInfo.authenticated) {
+    return (
+      <AuthGate
+        api={effectiveApi}
+        needsBootstrap={Boolean(operatorInfo.needsBootstrap)}
+        onAuthenticated={refresh}
+      />
+    );
   }
 
   return (
-    <main className="container">
-      <header className="hero">
-        <p className="eyebrow">ABDM HIE-CM v3 Sandbox Prototype — Milestones M1–M4</p>
-        <h1>CHIP — Child Health Infrastructure Platform</h1>
-        <p className="subtitle">
-          Parent/Guardian ABHA enrolment, authentication, profile sync, and internal child record
-          association. All ABDM tokens and secrets remain strictly on the Express backend.
-        </p>
-      </header>
-
-      <section className="toolbar">
-        <div>
-          <strong>System Status: </strong>
-          <StatusBadge
-            state={state}
-            label={
-              state === 'pending'
-                ? 'Pending'
-                : state === 'success'
-                  ? 'Loaded'
-                  : 'Connection Failed'
-            }
-          />
-        </div>
-        <button type="button" onClick={refresh} disabled={state === 'pending'}>
-          Refresh Status
-        </button>
-      </section>
-
-      {errorMessage ? (
-        <section className="alert alert-error" role="alert">
-          {errorMessage}
-        </section>
+    <div className="app-shell">
+      {mobileMenuOpen ? (
+        <div
+          className="sidebar-overlay open"
+          aria-hidden="true"
+          onClick={() => setMobileMenuOpen(false)}
+        />
       ) : null}
 
-      {operatorInfo?.authEnabled ? (
-        <section className="card" style={{ marginBottom: '1rem' }}>
-          {operatorInfo.authenticated ? (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>
-                <strong>Operator Session:</strong> {operatorInfo.operator?.username} ({operatorInfo.operator?.role})
-              </span>
-              <button type="button" className="secondary" onClick={handleOperatorLogout}>
-                Sign Out
-              </button>
+      <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`} aria-label="Primary navigation">
+        <div className="sidebar-brand">
+          <div className="brand-lockup">
+            <div className="brand-mark">
+              <Icon name="brand" size={20} />
             </div>
-          ) : (
-            <form className="form-grid" onSubmit={handleOperatorAuth}>
-              <label>
-                {operatorInfo.needsBootstrap ? 'Bootstrap Admin Username' : 'Operator Username'}
-                <input
-                  value={opCreds.username}
-                  onChange={(e) => setOpCreds({ ...opCreds, username: e.target.value })}
-                  required
-                />
-              </label>
-              <label>
-                Password (min 8 chars)
-                <input
-                  type="password"
-                  value={opCreds.password}
-                  onChange={(e) => setOpCreds({ ...opCreds, password: e.target.value })}
-                  required
-                />
-              </label>
-              <div className="actions">
-                <button type="submit">
-                  {operatorInfo.needsBootstrap ? 'Create Admin & Sign In' : 'Sign In'}
-                </button>
+            <div>
+              <div className="brand-title">CHIP</div>
+              <div className="brand-subtitle">Child Health Platform</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+
+        <nav className="sidebar-nav">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              <div className="nav-list">
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`nav-item ${section === item.id ? 'active' : ''}`}
+                    aria-current={section === item.id ? 'page' : undefined}
+                    onClick={() => handleNavigate(item.id)}
+                  >
+                    <Icon name={item.icon} size={18} />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
               </div>
-              {opError ? <p className="notice error">{opError}</p> : null}
-            </form>
-          )}
-        </section>
-      ) : null}
+            </div>
+          ))}
+        </nav>
 
-      <section className="grid">
-        <article className="card">
-          <h2>Backend Service</h2>
-          <p>
-            Status:{' '}
-            <StatusBadge
-              state={state === 'pending' ? 'pending' : healthOk ? 'success' : 'failed'}
-              label={state === 'pending' ? 'Checking' : healthOk ? 'Healthy' : 'Unavailable'}
-            />
-          </p>
-          <p className="meta">
-            OpenAPI Docs: <a href="http://localhost:4000/api-docs">/api-docs</a>
-          </p>
-        </article>
+        <div className="sidebar-footer">
+          <div>Child Health Infrastructure Platform</div>
+          <div style={{ marginTop: '0.2rem', opacity: 0.78 }}>ABDM Connected Care Network</div>
+        </div>
+      </aside>
 
-        <article className="card">
-          <h2>PostgreSQL (Native Windows)</h2>
-          <p>
-            Status:{' '}
-            <StatusBadge
-              state={state === 'pending' ? 'pending' : dbConnected ? 'success' : 'failed'}
-              label={
-                state === 'pending'
-                  ? 'Checking'
-                  : dbConnected
-                    ? `Connected (${data?.db?.body?.database || 'chip'})`
-                    : 'Not Connected'
-              }
-            />
-          </p>
-          {!dbConnected && data?.db?.body?.reason ? (
-            <p className="meta">{data.db.body.reason}</p>
+      <div className="main-column">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label="Open navigation menu"
+              onClick={() => setMobileMenuOpen(true)}
+            >
+              <Icon name="menu" size={20} />
+            </button>
+            <span className="topbar-breadcrumb">{PAGE_LABELS[section] || 'CHIP'}</span>
+          </div>
+
+          <div className="topbar-right">
+            {operatorInfo?.authenticated && operatorInfo.operator ? (
+              <>
+                <div className="operator-pill">
+                  <span>{operatorInfo.operator.username}</span>
+                  <span className="operator-role">{operatorInfo.operator.role}</span>
+                </div>
+                <button type="button" className="btn btn-subtle btn-sm" onClick={handleLogout}>
+                  <Icon name="logout" size={15} />
+                  <span>Sign Out</span>
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-subtle btn-sm" onClick={refresh}>
+                <Icon name="refresh" size={15} />
+                <span>Refresh</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="page-content">
+          {errorMessage ? (
+            <div style={{ marginBottom: '1rem' }}>
+              <AlertBanner tone="danger">{errorMessage}</AlertBanner>
+            </div>
           ) : null}
-        </article>
 
-        <article className="card">
-          <h2>M1 Identity &amp; Guardrails</h2>
-          {capabilities ? (
-            <ul className="list">
-              <li>
-                Identity Strategy: <strong>{capabilities.identityStrategy}</strong>
-              </li>
-              <li>
-                Integrator Classification:{' '}
-                <strong>{capabilities.integratorClassification}</strong>
-              </li>
-              <li>
-                Consent Wording Finalised:{' '}
-                <strong>{capabilities.consentWordingsFinalized ? 'Yes' : 'Pending WombTo18'}</strong>
-              </li>
-              <li>
-                Dedicated Child ABHA:{' '}
-                <strong>
-                  {capabilities.childAbhaEnabled ? 'Enabled' : 'Disabled (Pending NHA Approval)'}
-                </strong>
-              </li>
-              <li>
-                Sandbox Credentials:{' '}
-                <strong>
-                  {capabilities.sandboxCredentialsConfigured ? 'Configured' : 'Pending Receipt'}
-                </strong>
-              </li>
-            </ul>
-          ) : (
-            <p className="meta">Waiting for backend capability metadata.</p>
-          )}
-        </article>
-      </section>
-
-      <nav className="tabs" aria-label="M1 Workflows">
-        <button
-          type="button"
-          className={tab === 'enrol' ? '' : 'secondary'}
-          onClick={() => setTab('enrol')}
-        >
-          1. Enrol Guardian (Aadhaar OTP)
-        </button>
-        <button
-          type="button"
-          className={tab === 'login' ? '' : 'secondary'}
-          onClick={() => setTab('login')}
-        >
-          2. Login Guardian (Aadhaar / Mobile)
-        </button>
-        <button
-          type="button"
-          className={tab === 'profile' ? '' : 'secondary'}
-          onClick={() => setTab('profile')}
-        >
-          3. Profile &amp; Child Association
-        </button>
-        <button
-          type="button"
-          className={tab === 'm2' ? '' : 'secondary'}
-          onClick={() => setTab('m2')}
-        >
-          4. Health Records &amp; HIP (M2)
-        </button>
-        <button
-          type="button"
-          className={tab === 'm3' ? '' : 'secondary'}
-          onClick={() => setTab('m3')}
-        >
-          5. Consent &amp; Health Exchange (M3)
-        </button>
-        <button
-          type="button"
-          className={tab === 'm4' ? '' : 'secondary'}
-          onClick={() => setTab('m4')}
-        >
-          6. HPR &amp; HFR Registries (M4)
-        </button>
-      </nav>
-
-      {tab === 'enrol' ? (
-        <EnrolPanel api={effectiveApi} onEnrolled={handleGuardianSession} />
-      ) : null}
-      {tab === 'login' ? (
-        <LoginPanel api={effectiveApi} onAuthenticated={handleGuardianSession} />
-      ) : null}
-      {tab === 'profile' ? (
-        <ProfileAndChildPanel api={effectiveApi} activeSession={activeSession} />
-      ) : null}
-      {tab === 'm2' ? <M2HipPanel api={effectiveApi} /> : null}
-      {tab === 'm3' ? <M3HiuPanel api={effectiveApi} /> : null}
-      {tab === 'm4' ? <M4RegistryPanel api={effectiveApi} /> : null}
-    </main>
+          {section === 'overview' ? (
+            <OverviewView api={effectiveApi} onNavigate={handleNavigate} />
+          ) : null}
+          {section === 'patients' ? (
+            <PatientsIdentityView
+              api={effectiveApi}
+              activeSession={activeSession}
+              onGuardianSession={setActiveSession}
+            />
+          ) : null}
+          {section === 'records' ? (
+            <HealthRecordsView api={effectiveApi} onNavigate={handleNavigate} />
+          ) : null}
+          {section === 'consent' ? (
+            <ConsentExchangeView api={effectiveApi} />
+          ) : null}
+          {section === 'professionals' ? (
+            <ProfessionalsView api={effectiveApi} />
+          ) : null}
+          {section === 'facilities' ? (
+            <FacilitiesView api={effectiveApi} />
+          ) : null}
+          {section === 'settings' ? (
+            <SettingsView
+              api={effectiveApi}
+              foundationData={foundationData}
+              operatorInfo={operatorInfo}
+              onRefreshFoundation={refresh}
+              onLogout={handleLogout}
+            />
+          ) : null}
+        </main>
+      </div>
+    </div>
   );
 }
