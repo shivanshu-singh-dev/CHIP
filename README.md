@@ -25,9 +25,9 @@ CHIP addresses pediatric electronic health record workflows where a **parent or 
   - Child ABHA creation (`authMethods: ["child"]`) and parent child-list sync (`GET /abha/api/v3/enrollment/profile/children`) are gated behind `403 CHIP-CHILD-ABHA-UNAVAILABLE` unless `ABDM_INTEGRATOR_TYPE=government` and NHA-approved `ABDM_BENEFIT_NAME` are present.
 - **Health Records & HIP Exchange (M2):**
   - Pediatric charting for `ImmunizationRecord`, `WellnessRecord`, and `OPConsultRecord` wrapped in NRCeS `v6.5.0` FHIR R4 `DocumentBundle` resources (`Patient` = child, `RelatedPerson` = guardian when linked) with 5-level offline structural/terminology validation (`fullIgConformance: false`).
-  - Link-token generation, HIP-initiated linking, context-update notify, ABDM SMS deep-link notify (`sms/notify2`), user-initiated discovery/linking (`scrypt`-hashed CSPRNG OTP), consent handling, and `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM transfer with outbox retry.
+  - Link-token generation, HIP-initiated linking, context-update notify, ABDM SMS deep-link notify (`sms/notify2`, gateway notice separate from CHIP OTP SMS), user-initiated discovery/linking (`scrypt`-hashed OTP; dispatches `/on-init` even when `otpDeliveryFn` is unset), consent notify (defaults missing status to `GRANTED`), and `Curve25519` ECDH + HKDF-SHA256 + AES-256-GCM transfer (MD5 transfer checksum) with manual outbox retry.
 - **Consent & HIU Receipt (M3):**
-  - Consent request initiation (`consent_expiry` vs `data_erase_at`), HIU callbacks (`/api/v3/hiu/*`), AES-256-GCM encrypted ephemeral X25519 private keys (`keyVault.js`), separate `/api/m3/data-push` 8-stage decryption/validation/persistence, and idempotent `dataEraseAt` cleanup (`npm run retention:cleanup`).
+  - Consent request initiation (`consent_expiry` vs `data_erase_at`), synchronous-in-request HIU callbacks (`/api/v3/hiu/*`), AES-256-GCM encrypted ephemeral X25519 private keys (`keyVault.js`, deterministic dev fallback in `env.js` outside production, no rotation/KMS), separate unauthenticated `POST /api/m3/data-push` receipt (verifies MD5 checksum when provided, stores SHA-256 `bundle_sha256`, currently stores failed validation/association rows with `fhir_valid = FALSE`), and idempotent `dataEraseAt` cleanup (`npm run retention:cleanup`).
 - **Professionals & Facilities (M4):**
   - HPR practitioner Aadhaar link/status/verify, HP-ID creation, password login (`hpr_token` kept server-side), lookup, NHPR master-data fetch, HFR search/deduplication, 4-step facility onboarding, local CHIP clinic roster assignment, and admin-only facility-to-bridge linkage.
 
@@ -41,8 +41,8 @@ CHIP addresses pediatric electronic health record workflows where a **parent or 
 | **M1 Parent CHIP Account (Mobile + OTP)** | Yes (with injected `otpDeliveryFn`) | — | Live SMS provider (`503` when unset) | No |
 | **M1 Parent ABHA Enrol / Auth & Profile Sync** | PostgreSQL persistence verified | ABDM ABHA v3 mocked | Real ABDM Aadhaar e-KYC / OTP | No |
 | **M1 Child Patient Charts & Multi-Guardian Links** | Yes (PostgreSQL 17) | — | Child ABHA creation (`403` pending NHA `government` + `BENEFIT_NAME`) | No |
-| **M2 Clinical Records, FHIR & HIP Transfer** | FHIR & PG 17 verified | ABDM HIP & data-push mocked | External SMS OTP provider; Java FHIR IG conformance | No |
-| **M3 HIU Consent, Data Push & Retention** | Key vault, cleanup & PG 17 verified | ABDM HIU gateway mocked | Live external HIP data push & gateway JWT keys | No |
+| **M2 Clinical Records, FHIR & HIP Transfer** | FHIR & PG 17 verified | ABDM HIP & data-push mocked | External SMS OTP provider (`on-init` sent without SMS); consent status defaults; Java IG conformance | No |
+| **M3 HIU Consent, Data Push & Retention** | Key vault, cleanup & PG 17 verified | ABDM HIU gateway mocked | Sender auth on `/api/m3/data-push`, pre-DB validation rejection, live gateway JWT keys | No |
 | **M4 HPR & HFR Workflows** | Local PG 17 persistence verified | NHPR `/v4/int` mocked | External prof-facility registry API (local-only in CHIP) | No |
 
 ---
@@ -75,8 +75,8 @@ flowchart LR
 
   TRANSPORT -.->|"Mocked Locally [Not Live-Tested]"| ABDM["External ABDM ABHA v3 & HIE-CM v3 Gateway"]
   TRANSPORT -.->|"Mocked Locally [Not Live-Tested]"| NHPR["External NHPR v4/int (HPR/HFR/Bridge)"]
-  ABDM -.->|"Public HTTPS Required Externally\nBearer + X-HIP/HIU-ID + requestId"| CB["Inbound Callbacks\n/api/v3/* (Separate from Operator Cookie)"]
-  EXT_HIP["External HIP Partner"] -.->|"Public HTTPS / Curve25519 Push"| PUSH["POST /api/m3/data-push"]
+  ABDM -.->|"Public HTTPS Externally (Sync HTTP Handler)\nBearer + Optional JWT (If Configured) + X-HIP/HIU-ID"| CB["Inbound Callbacks\n/api/v3/* (Separate from Operator Cookie)"]
+  EXT_HIP["External HIP Partner"] -.->|"Public HTTPS / Curve25519 Push\n(No Callback JWT/Facility Auth Yet)"| PUSH["POST /api/m3/data-push"]
   CB --> API
   PUSH --> API
 ```
@@ -189,10 +189,9 @@ CHIP is **not publicly deployed**. Server topology, TLS reverse-proxy configurat
 ## M. Key Limitations
 
 - **Zero live ABDM/NHPR sandbox runs:** All external gateway interactions were verified using mocked HTTP handlers only; sandbox evidence (Deliverable 7) is intentionally not supplied.
-- **No SMS provider integrated:** Parent CHIP account OTPs (`503 CHIP-SMS-DELIVERY-NOT-CONFIGURED`) and M2 user-linking OTPs require an external SMS provider (`otpDeliveryFn`).
-- **Child ABHA gated by NHA:** Child ABHA enrolment and child-list sync remain blocked (`403`) without NHA `government` + `BENEFIT_NAME` approval.
-- **No external FHIR IG / terminology server:** Offline validation reports `fullIgConformance: false`.
-- **Single-portal clinic operator boundary & local HPR-HFR assignment:** Staff login protects M1–M4 APIs, and professional-facility roster assignment is local to PostgreSQL.
+- **No SMS provider integrated:** Parent CHIP account OTPs (`503 CHIP-SMS-DELIVERY-NOT-CONFIGURED`) fail closed when unset; M2 user-linking generates OTPs and dispatches `/on-init` even without `otpDeliveryFn` (`sms/notify2` is a separate gateway deep-link notice, not an OTP provider).
+- **Security & validation gaps documented before live cutover:** `POST /api/m3/data-push` lacks callback JWT/facility sender authentication; callback JWT signature checking requires explicit key/JWKS configuration; consent notify/fetch default missing status to `GRANTED`; failed FHIR/consent-association pushes still persist with `fhir_valid = FALSE`; missing transfer checksums pass; `sanitizeForLog()` matches exact keys/DB URIs only; and `env.js` uses a deterministic dev-only key fallback outside production (with no rotation/KMS).
+- **Child ABHA gated by NHA & offline FHIR validation:** Child ABHA enrolment/child-list sync stay blocked (`403`), offline FHIR validation reports `fullIgConformance: false`, M4 prof-facility linking is local-only, and callbacks process synchronously in-request with manual outbox retries.
 
 See [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) for the complete technical list.
 
@@ -209,8 +208,7 @@ See [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) for the complete technical 
 - [`docs/DATABASE_SETUP.md`](./docs/DATABASE_SETUP.md) — Local Windows PostgreSQL 17 setup guide
 - [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) — External deployment & reverse-proxy prerequisites
 - [`docs/ABDM_WORKFLOWS.md`](./docs/ABDM_WORKFLOWS.md) — M1–M4 workflows, sequence diagrams, and verification status
-- [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) — Genuine unresolved limitations & blockers
-- [`docs/TECHNICAL_QUESTIONS.md`](./docs/TECHNICAL_QUESTIONS.md) — Technical Q&A grounded in actual code
+- [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md) — Genuine unresolved limitations & security remediation roadmap
 - [`docs/AI_DEVELOPMENT.md`](./docs/AI_DEVELOPMENT.md) — Factual AI-assisted development & verification disclosure
 - [`docs/REFERENCES.md`](./docs/REFERENCES.md) — Authoritative external standards & documentation URLs
 - [`docs/DEMO_OUTLINE.md`](./docs/DEMO_OUTLINE.md) — Local application demo outline & synthetic screenshot index

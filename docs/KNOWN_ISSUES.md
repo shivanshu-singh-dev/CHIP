@@ -11,9 +11,10 @@ This document records the current genuine technical limitations, unimplemented f
 
 ---
 
-## 2. Parent Account & M2 User-Linking SMS OTP Delivery Unimplemented
+## 2. OTP Delivery Boundaries (Parent Account, M2 User-Linking & `sms/notify2`)
 - **Parent CHIP Account (`parentAccountService.js`):** Mobile OTP registration, login, and recovery reject requests with `503 CHIP-SMS-DELIVERY-NOT-CONFIGURED` whenever no external SMS gateway (`otpDeliveryFn`) is wired, preventing false "OTP sent" confirmations.
-- **M2 User-Initiated Care Context Linking (`hipService.js`):** OTP generation, `scrypt` hashing, expiry, and attempt limits are implemented locally, but live SMS delivery requires connecting an authorised clinic SMS provider into `otpDeliveryFn`.
+- **M2 User-Initiated Care Context Linking (`hipService.js`):** `handleUserLinkInit` generates and `scrypt`-hashes an OTP locally, checks `typeof otpDeliveryFn === 'function'`, and sets `otpDeliveryConfigured: false` when absent — **however, it still stores the pending link request and dispatches `/api/hiecm/user-initiated-linking/v3/link/care-context/on-init` to ABDM even when no OTP was delivered.**
+- **`sms/notify2` Distinction:** Outbound `POST /api/hiecm/hip/v3/link/patient/links/sms/notify2` (`POST /api/m2/sms/notify`) is a gateway deep-link SMS notification call to ABDM and is **not** evidence of a working CHIP SMS OTP delivery provider. End-to-end OTP delivery is not operational without an external SMS gateway.
 
 ---
 
@@ -46,7 +47,28 @@ This document records the current genuine technical limitations, unimplemented f
 
 ---
 
-## 8. Production Operations & Infrastructure Prerequisites
-- **In-Memory Session Stores:** M1 ABHA enrolment/login stores (`enrolmentSessionStore.js`, `userSessionStore.js`) and parent OTP challenges are process-local in-memory Maps; multi-instance hosting requires migrating them to a shared store (e.g., Redis).
-- **Retention Scheduling:** `npm run retention:cleanup` (or admin `POST /api/m3/retention/cleanup`) must be invoked by an OS cron/scheduler in deployment.
-- **Public HTTPS & JWT Keys:** Live external mode requires a TLS reverse proxy routing separate `ABDM_BRIDGE_CALLBACK_URL` (`/api/v3/*`) and `ABDM_HIU_DATA_PUSH_URL` (`/api/m3/data-push`), plus NHA-issued callback JWT/JWKS keys (`ABDM_CALLBACK_JWT_*`).
+## 8. Callback, Security, Validation & Key-Management Limitations
+- **Unauthenticated M3 Data-Push Receiver (`app.js`, `m3Routes.js`, `hiuService.js`):** `POST /api/m3/data-push` intentionally bypasses clinic operator cookie auth (`requireOperator`) and does **not** use `createCallbackAuthMiddleware` (no Bearer/JWT verification or facility-ID check). Looking up `transactionId`, checking `artefact.status === 'GRANTED'`, and AES-GCM decryption do not authenticate the HTTP caller identity.
+- **Synchronous In-Request Callback Execution (`m2CallbackRoutes.js`, `m3CallbackRoutes.js`, `outboundOutbox.js`):** While ABDM gateway messaging is request/callback asynchronous at the protocol level, CHIP executes callback validation, PostgreSQL writes, and outbound acknowledgements synchronously inside each inbound HTTP request handler. No background callback worker or message queue exists; failed outbox notifications require manual retry (`POST /api/m2|m3/notifications/:transactionId/retry`).
+- **Conditional Callback JWT Verification (`callbackAuth.js`):** Bearer header presence is always enforced (`401`), and 3-part JWT payloads have `exp`/JSON syntax checked, **but cryptographic JWT signature verification (`verifyGatewayJwt`) executes only when `ABDM_CALLBACK_JWT_PUBLIC_KEY` or `ABDM_CALLBACK_JWKS_URL` is configured**. Similarly, `X-HIP-ID` / `X-HIU-ID` matching applies only when the corresponding facility ID is configured. Without a trusted key/JWKS URL, a Bearer header alone does not prove cryptographic sender authenticity.
+- **Consent Status Defaults (`hipService.js`, `hiuService.js`):**
+  - M2 `handleConsentNotify` defaults missing `notification.status` to `'GRANTED'`.
+  - M3 `handleConsentOnFetch` defaults missing `body.consent.status` to `'GRANTED'`.
+- **Post-Failure Record Persistence (`hiuService.js`):** During `/api/m3/data-push` processing, if Stage 5 FHIR validation or Stage 6 consent-association checks fail, Stage 7 still inserts the row into `hiu_received_records` with `fhir_valid = FALSE` instead of rejecting before database persistence.
+- **Transfer Checksum Behavior (`fideliusCrypto.js`, `hiuService.js`):** Transfer integrity uses an **MD5** checksum of the decrypted plaintext (distinct from the **SHA-256** digest `bundle_sha256` computed separately during Stage 7 storage). Moreover, `hiuService.js` checks `entry.checksum ? ... : true`, so omitting `entry.checksum` bypasses checksum comparison rather than failing.
+- **Key-Name Log Redaction Scope (`logger.js`):** `sanitizeForLog()` redacts exact matched object keys (`SENSITIVE_KEY_PATTERN`) and Postgres connection-string credentials (`CONNECTION_STRING_PATTERN`), and does **not** detect or scrub arbitrary free-text PII or unmatched ABHA/mobile field names.
+- **Non-Production Key Fallback & No Rotation (`env.js`, `keyVault.js`):** When `NODE_ENV !== 'production'` and `CHIP_KEY_ENCRYPTION_KEY` is unset or a placeholder, `env.js` derives a deterministic workspace-local fallback key (`sha256('chip-local-dev-' + REPO_ROOT)`). Production (`NODE_ENV=production`) fails closed (`null` -> `KEY_ENCRYPTION_KEY_MISSING`), and no automated key rotation or KMS integration exists.
+- **In-Memory Session Stores:** M1 ABHA enrolment/login stores (`enrolmentSessionStore.js`, `userSessionStore.js`), operator sessions (`operatorAuth.js`), and parent OTP challenges (`parentAccountService.js`) reside in process-local in-memory `Map` objects; multi-instance hosting requires a shared store (e.g., Redis).
+- **Retention Scheduling & Public TLS:** `npm run retention:cleanup` (or admin `POST /api/m3/retention/cleanup`) must be invoked by an OS cron/scheduler; external operation requires TLS reverse proxy routing separate `ABDM_BRIDGE_CALLBACK_URL` (`/api/v3/*`) and `ABDM_HIU_DATA_PUSH_URL` (`/api/m3/data-push`).
+
+---
+
+## 9. Security Remediation Roadmap (Pending Implementation & Regression Testing)
+
+The following findings are documented for a dedicated follow-up engineering and regression-testing task (not implemented in this documentation pass):
+
+1. **Authenticate External Senders on `/api/m3/data-push`:** Add gateway/sender authentication (e.g., callback JWT/mTLS/signed sender verification) instead of relying solely on `transactionId` lookup, `GRANTED` check, and payload decryption.
+2. **Reject Missing or Invalid Consent Statuses:** Remove `'GRANTED'` fallback defaults in M2 `handleConsentNotify` and M3 `handleConsentOnFetch` and reject missing or unrecognized statuses.
+3. **Reject Failed FHIR / Consent-Association Payloads Pre-Persistence:** Update `hiuService.js` acceptance logic so records failing consent-association or FHIR validation (per acceptance policy) are rejected before `insertReceivedRecord` rather than persisted with `fhir_valid = FALSE`.
+4. **Require Transfer Checksum & Verify ABDM Contract:** Reject `/api/m3/data-push` entries missing `entry.checksum` instead of defaulting `checksumVerified` to `true`, and verify the authoritative ABDM HIE-CM v3 checksum specification before changing from MD5.
+5. **Block M2 User-Linking `on-init` Without OTP Delivery:** Update `hipService.js` `handleUserLinkInit` so OTP-based linking does not acknowledge `/link/care-context/on-init` to ABDM when `otpDeliveryFn` is not configured or OTP dispatch fails.

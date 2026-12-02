@@ -52,7 +52,7 @@ Never commit `.env` or embed secrets in images/builds. Inject via a vault or hos
 - **Mandatory in production:**
   - `DATABASE_URL` (PostgreSQL 17 connection string with TLS)
   - `CHIP_OPERATOR_SESSION_SECRET` (high-entropy HMAC signing key for `HttpOnly` operator cookies)
-  - `CHIP_KEY_ENCRYPTION_KEY` (64-character hex 32-byte AES-256-GCM master key for `keyVault.js`; server fails closed if malformed or unset in production)
+  - `CHIP_KEY_ENCRYPTION_KEY` (64-character hex 32-byte AES-256-GCM master key for `keyVault.js`; outside `NODE_ENV=production`, `env.js` falls back to a deterministic workspace-local SHA-256 key when unset, whereas `NODE_ENV=production` fails closed with `KEY_ENCRYPTION_KEY_MISSING`; automated key rotation and KMS integration are not implemented)
 - **External ABDM / NHPR onboarding variables:**
   - `ABDM_CLIENT_ID`, `ABDM_CLIENT_SECRET`, `ABDM_HIP_ID`, `ABDM_HFR_ID`, `ABDM_HIU_ID`, `ABDM_BRIDGE_ID`
   - `ABDM_INTEGRATOR_TYPE` (`private` or `government`), plus `ABDM_CHILD_ABHA_ENABLED` and `ABDM_BENEFIT_NAME` if approved by NHA
@@ -64,9 +64,9 @@ Never commit `.env` or embed secrets in images/builds. Inject via a vault or hos
 
 1. **Shared Session Store:** M1 ABHA enrolment/login sessions (`enrolmentSessionStore.js`, `userSessionStore.js`) and parent OTP challenges (`parentAccountService.js`) currently reside in in-memory `Map` objects bounded to a single Node process. Replace with a shared store (e.g., Redis) before running multi-instance horizontal scaling.
 2. **Retention Cleanup Scheduler:** Schedule `npm run retention:cleanup` periodically (e.g., hourly via cron or Task Scheduler) to erase expired received FHIR payloads and ephemeral private keys past `data_erase_at` and record runs in `retention_cleanup_runs`.
-3. **SMS OTP Delivery Provider:** Connect an authorised SMS gateway into `otpDeliveryFn` for both M1 Parent CHIP Account OTPs (`parentAccountService.js`) and M2 user-initiated linking OTPs (`hipService.js`). Until connected, Parent CHIP mobile OTP requests return `503 CHIP-SMS-DELIVERY-NOT-CONFIGURED`.
-4. **External FHIR IG Validation:** Local `bundleValidator.js` runs offline structural/cardinality/core-terminology checks (`fullIgConformance: false`). Connect an external HL7 FHIR IG Validator / terminology service if full IG certification is required.
-5. **Logging & Monitoring:** Route structured JSON logs (`logger.js`, which redacts secrets/Aadhaar/OTP/tokens) to central log aggregation and monitor `/api/health`, `/api/health/db`, `abdm_outbound_notifications` (`status = 'failed'`), and `abdm_callback_deliveries` (`processed_status = 'ack_failed'`).
+3. **SMS OTP Delivery Provider:** Connect an authorised SMS gateway into `otpDeliveryFn`. Until connected, M1 Parent CHIP mobile OTP requests fail with `503 CHIP-SMS-DELIVERY-NOT-CONFIGURED`, whereas M2 `handleUserLinkInit` still stores/hashes an OTP and dispatches `/on-init` (`sms/notify2` is a separate gateway deep-link notification, not CHIP OTP delivery). Fix M2 `/on-init` blocking before live traffic (`KNOWN_ISSUES.md`).
+4. **External FHIR IG Validation & Data-Push Sender Auth:** Local `bundleValidator.js` runs offline checks (`fullIgConformance: false`). Before exposing `POST /api/m3/data-push` externally, add caller authentication on `/api/m3/data-push` and remediate the consent-default and post-failure persistence items in [`KNOWN_ISSUES.md`](./KNOWN_ISSUES.md).
+5. **Logging, Callbacks & Monitoring:** Callbacks process synchronously inside HTTP requests with manual outbox retry (no queue/worker). `logger.js` redacts exact matched sensitive keys and DB URIs (not arbitrary free-text PII). Monitor `/api/health`, `/api/health/db`, `abdm_outbound_notifications` (`status = 'failed'`), and `abdm_callback_deliveries` (`processed_status = 'ack_failed'`).
 
 ---
 

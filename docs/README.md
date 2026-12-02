@@ -10,8 +10,7 @@ This directory contains the technical documentation and visual evidence for **CH
 - **[PostgreSQL Setup Guide](./DATABASE_SETUP.md)** — Native Windows PostgreSQL 17 installation, bootstrap, migration, and troubleshooting
 - **[Deployment Prerequisites](./DEPLOYMENT.md)** — Reverse proxy, TLS, separate callback/data-push routing, secrets, and operational prerequisites
 - **[ABDM Endpoints, Callbacks & Workflows](./ABDM_WORKFLOWS.md)** — Internal vs. external M1–M4 API mapping, sequence diagrams, and verification matrix
-- **[Known Issues & Limitations](./KNOWN_ISSUES.md)** — Current technical gaps, gated features, and external dependencies
-- **[Technical Q&A](./TECHNICAL_QUESTIONS.md)** — Engineering answers grounded in current source code and schema
+- **[Known Issues & Limitations](./KNOWN_ISSUES.md)** — Current technical gaps, security remediation items, and external dependencies
 - **[AI-Assisted Development Disclosure](./AI_DEVELOPMENT.md)** — Verified AI tooling, MCP/skill usage, bugs caught, and manual fixes
 - **[Authoritative References](./REFERENCES.md)** — Official ABDM, NHPR, NRCeS FHIR R4, and PostgreSQL references
 - **[Demonstration Outline & Screenshots](./DEMO_OUTLINE.md)** — Walkthrough of the local application alongside clean synthetic evidence in [`evidence/ui-redesign/`](./evidence/ui-redesign/)

@@ -1,6 +1,6 @@
 # CHIP — ABDM Endpoints, Callbacks & Workflows (`docs/ABDM_WORKFLOWS.md`)
 
-All internal operator APIs (`/api/m1/*`–`/api/m4/*`, except public health/capabilities endpoints and `/api/m3/data-push`) require authenticated clinic operator sessions (`CHIP_OPERATOR_AUTH_ENABLED=true`) and are documented in OpenAPI at `/api-docs`. External ABDM callbacks (`/api/v3/*`) and `/api/m3/data-push` bypass operator cookie auth and enforce ABDM callback/cryptographic checks.
+All internal operator APIs (`/api/m1/*`–`/api/m4/*`, except public health/capabilities endpoints and `/api/m3/data-push`) require authenticated clinic operator sessions (`CHIP_OPERATOR_AUTH_ENABLED=true`) and are documented in OpenAPI at `/api-docs`. External ABDM gateway callbacks (`/api/v3/*`) bypass operator cookie auth and execute **synchronously inside the HTTP request** (no queue/worker) using [`callbackAuth.js`](../backend/src/services/abdm/callbackAuth.js). Separate receiver `POST /api/m3/data-push` bypasses operator cookie auth **without** running callback JWT or facility middleware (open security limitation in [`KNOWN_ISSUES.md`](./KNOWN_ISSUES.md)).
 
 ---
 
@@ -9,8 +9,8 @@ All internal operator APIs (`/api/m1/*`–`/api/m4/*`, except public health/capa
 | Milestone | Implemented & Locally Tested (PG 17 / Unit) | Implemented with Mocked External HTTP | Local-Only | Gated / Not Implemented | Sandbox-Tested |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **M1 (Identity)** | Child patient charts, multi-guardian links, `GUARDIAN_CHILD_ABHA_MISMATCH`, Parent CHIP account service (with injected `otpDeliveryFn`) | Parent ABHA Aadhaar OTP enrol/login, Mobile OTP login, profile sync | Child registration & family directory | Parent mobile OTP SMS dispatch (`503` unset), Child ABHA enrol/list (`403` pending NHA approval), Find ABHA / Scan & Share / Biometrics | **None** |
-| **M2 (HIP)** | Clinical records CRUD, NRCeS `v6.5.0` FHIR `DocumentBundle` (`Patient` + `RelatedPerson`), `scrypt` OTP hash, outbox persistence | Link token, HIP link, `context/notify`, `sms/notify2`, user discover/init/confirm, consent notify, `Curve25519` push & `notify` retry | Clinical charting UI | External SMS OTP gateway; Java FHIR IG validator (`fullIgConformance: false`) | **None** |
-| **M3 (HIU)** | AES-GCM encrypted keyVault, consent validation, idempotent `dataEraseAt` retention cleanup (`retention_cleanup_runs`) | Consent init, consent notify + outbox ack, artefact fetch, HI request, `/api/m3/data-push` 8-stage receipt & notify | Received record clinical summary UI | Polling `/consent/request/status` (`on-status` removed); live external HIP partner push | **None** |
+| **M2 (HIP)** | Clinical records CRUD, NRCeS `v6.5.0` FHIR `DocumentBundle` (`Patient` + `RelatedPerson`), `scrypt` OTP hash, outbox persistence | Link token, HIP link, `context/notify`, `sms/notify2` (gateway deep-link notice), user discover/init/confirm, consent notify (defaults missing status to `GRANTED`), `Curve25519` push (MD5 checksum) & manual `notify` retry | Clinical charting UI | External SMS OTP gateway (user-link currently sends `/on-init` even without `otpDeliveryFn`); Java FHIR IG validator (`fullIgConformance: false`) | **None** |
+| **M3 (HIU)** | AES-GCM encrypted keyVault (dev fallback in `env.js`), consent validation, idempotent `dataEraseAt` retention cleanup (`retention_cleanup_runs`) | Consent init, consent notify + outbox ack, artefact fetch (defaults missing status to `GRANTED`), HI request, unauthenticated `/api/m3/data-push` (MD5 transfer check when provided, SHA-256 storage digest, stores `fhir_valid=FALSE` on validation/assoc failure) & manual notify retry | Received record clinical summary UI | Sender auth on `/api/m3/data-push`; polling `/consent/request/status` (`on-status` removed); live external HIP partner push | **None** |
 | **M4 (HPR/HFR)** | Local PostgreSQL practitioner/facility persistence, bridge-link audit | HPR Aadhaar redirect/auth/password/create/lookup, masters, HFR search/dedup/4-step onboard, admin bridge link | `professional_facility_links` clinic roster assignment | External NHPR professional-facility workplace API | **None** |
 
 ---
@@ -59,7 +59,7 @@ sequenceDiagram
   opt ABDM HIP Linking & Notifications [Mocked]
     HIP->>GW: POST /v3/token/generate-token -> Callback /v3/hip/token/on-generate-token
     HIP->>GW: POST /hip/v3/link/carecontext or /link/context/notify or /link/patient/links/sms/notify2
-    Note right of HIP: User-init /link/care-context/init generates scrypt OTP locally; SMS OTP provider NOT implemented
+    Note right of HIP: User-init /link/care-context/init generates scrypt OTP locally; still sends /on-init even when SMS otpDeliveryFn is NOT configured
   end
 
   GW->>HIP: POST /api/v3/consent/request/hip/notify (GRANTED)
@@ -97,9 +97,9 @@ sequenceDiagram
   HIU->>GW: POST /api/hiecm/data-flow/v3/health-information/request (dataPushUrl)
   GW-->>HIU: Callback /api/v3/hiu/health-information/on-request
 
-  HIP->>HIU: POST /api/m3/data-push (encrypted FHIR entries)
-  HIU->>DB: 8-Stage Processing (Decrypt -> Integrity -> FHIR Validate -> Consent Scope -> Persist)
-  HIU->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/notify (RECEIVED/FAILED)
+  HIP->>HIU: POST /api/m3/data-push (no caller JWT/facility auth middleware)
+  HIU->>DB: Stage 1-8 Sync HTTP (Decrypt -> Optional MD5 Check -> Offline FHIR + Scope Check -> Store bundle_sha256 even if fhir_valid=FALSE)
+  HIU->>GW: Outbox POST /api/hiecm/data-flow/v3/health-information/notify (RECEIVED/FAILED; manual retry)
   Note over HIU,DB: Admin POST /api/m3/retention/cleanup or CLI npm run retention:cleanup erases PHI & keys past data_erase_at
 ```
 
@@ -136,4 +136,4 @@ sequenceDiagram
 ## 4. Callback Authenticity, Middleware Isolation & Outbox Reliability
 
 - **Router Scoping:** [`m2CallbackRoutes.js`](../backend/src/routes/m2CallbackRoutes.js) restricts its middleware to `['/v3/hip', '/v3/link', '/v3/consent/request/hip']`; [`m3CallbackRoutes.js`](../backend/src/routes/m3CallbackRoutes.js) handles `/v3/hiu/*` (`on-init`, `notify`, `on-fetch`, `on-request` — stale `on-status` removed).
-- **Checks in [`callbackAuth.js`](../backend/src/services/abdm/callbackAuth.js):** Requires `Authorization: Bearer <token>` (plus RSA/ECDSA JWT & JWKS verification when configured), validates `X-HIP-ID` / `X-HIU-ID`, enforces `response.requestId` on answer callbacks (`REQUEST-ID` header on inbound request callbacks), suppresses duplicates via `uq_abdm_callback_processed`, and marks failed outbound acknowledgements as `processed_status = 'ack_failed'` (`HTTP 502`).
+- **Checks in [`callbackAuth.js`](../backend/src/services/abdm/callbackAuth.js):** Executes **synchronously inside the HTTP request** (no queue/worker). Requires `Authorization: Bearer <token>` presence; verifies cryptographic RS/ES JWT signatures **only when** `ABDM_CALLBACK_JWT_PUBLIC_KEY` or `ABDM_CALLBACK_JWKS_URL` is configured (without that config, a Bearer header alone does not authenticate the sender); enforces `X-HIP-ID` / `X-HIU-ID` when configured; correlates `response.requestId` on answer paths (`REQUEST-ID` header on inbound requests); suppresses duplicates via `uq_abdm_callback_processed`; and tracks failed outbound acknowledgements in `abdm_outbound_notifications` (`processed_status = 'ack_failed'`, `HTTP 502`, manual retry). Separate `POST /api/m3/data-push` does **not** use this middleware.
